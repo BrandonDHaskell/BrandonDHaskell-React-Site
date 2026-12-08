@@ -1,15 +1,7 @@
-const isProduction = process.env.NODE_ENV === "production";
-
-module.exports = {
-  plugins: {
-    tailwindcss: {},
-    autoprefixer: {},
-    ...(isProduction && {
-      cssnano: {
-        preset: ["default", {
-          discardComments: { removeAll: true },
-        }],
-      },
-    }),
-  },
+// Vite minifies CSS in production builds, so no cssnano step is needed here.
+export default {
+    plugins: {
+        tailwindcss: {},
+        autoprefixer: {},
+    },
 };
