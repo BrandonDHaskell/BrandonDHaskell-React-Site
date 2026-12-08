@@ -1,3 +1,4 @@
+// Package config loads server settings from environment variables.
 package config
 
 import (
@@ -7,6 +8,7 @@ import (
 	"strings"
 )
 
+// Config is the server's runtime configuration.
 type Config struct {
 	Port      string
 	Env       string
@@ -21,6 +23,7 @@ type Config struct {
 	SessionSecret string
 }
 
+// Load reads Config from the environment, exiting if STATIC_DIR is unusable.
 func Load() Config {
 	cfg := Config{
 		Port:          envOrDefault("PORT", "4000"),
@@ -44,6 +47,7 @@ func Load() Config {
 	return cfg
 }
 
+// IsDevelopment reports whether GO_ENV is "development".
 func (c Config) IsDevelopment() bool {
 	return c.Env == "development"
 }

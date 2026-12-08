@@ -1,4 +1,4 @@
-.PHONY: build build-client build-server clean dev deploy
+.PHONY: build build-client build-server package deploy dev check check-client check-server clean help
 
 # ──────────────────────────────────────────────
 # Build
@@ -9,8 +9,12 @@ build: build-client build-server ## Build both client and server
 build-client: ## Build React production bundle
 	cd client && npm run build
 
-build-server: ## Compile Go binary
-	cd server && go build -o bin/server ./cmd/api
+# Target architecture for the deployed binary; override for ARM hosts,
+# e.g. `make deploy GOARCH=arm64` for Graviton or the Pi 5.
+GOARCH ?= amd64
+
+build-server: ## Compile static Linux Go binary for $(GOARCH)
+	cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o bin/server ./cmd/api
 
 # ──────────────────────────────────────────────
 # Package — assemble deploy artifacts
@@ -38,6 +42,20 @@ deploy: package ## Build, package, and deploy to production
 
 dev: ## Start development environment
 	docker compose up --build
+
+# ──────────────────────────────────────────────
+# Checks (same steps CI runs)
+# ──────────────────────────────────────────────
+
+check: check-client check-server ## Run all lint, type, and test checks
+
+check-client: ## Format check, lint, typecheck and test the client
+	cd client && npm run format:check && npm run lint && npm run typecheck && npm test
+
+check-server: ## Vet, lint and race-test the server
+	cd server && go vet ./... && go test -race ./...
+	cd server && if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
+		else docker run --rm -v "$$PWD":/app -w /app golangci/golangci-lint:v2.15.0 golangci-lint run ./...; fi
 
 # ──────────────────────────────────────────────
 # Cleanup

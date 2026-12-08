@@ -28,15 +28,15 @@ type RateLimiter struct {
 	stop chan struct{} // signals the cleanup goroutine to exit
 }
 
-// NewRateLimiter creates a rate limiter that allows max requests per IP
-// within each rolling window. It starts a background goroutine that evicts
+// NewRateLimiter creates a rate limiter that allows limit requests per IP
+// within each window. It starts a background goroutine that evicts
 // stale entries every cleanupInterval to prevent unbounded memory growth.
 //
 // Call Stop() during shutdown to release the cleanup goroutine.
-func NewRateLimiter(max int, window time.Duration) *RateLimiter {
+func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 	rl := &RateLimiter{
 		visitors: make(map[string]*visitor),
-		max:      max,
+		max:      limit,
 		window:   window,
 		stop:     make(chan struct{}),
 	}

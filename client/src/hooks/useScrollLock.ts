@@ -7,14 +7,14 @@ import { useEffect } from "react";
  * won't interfere.
  */
 const useScrollLock = (): void => {
-    useEffect(() => {
-        const original = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
+  useEffect(() => {
+    const original = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
 
-        return () => {
-            document.body.style.overflow = original;
-        };
-    }, []);
+    return () => {
+      document.body.style.overflow = original;
+    };
+  }, []);
 };
 
 export default useScrollLock;

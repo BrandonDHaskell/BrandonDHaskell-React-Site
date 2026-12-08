@@ -10,7 +10,7 @@ A personal portfolio website built from scratch with a React + TypeScript fronte
 
 This repository is both a portfolio site and a working deployment project. It is structured to show:
 
-- a custom React + TypeScript frontend build pipeline without `create-react-app`
+- a React + TypeScript frontend built with Vite, with strict type checking, linting and tests
 - a Go server that serves static assets and provides SPA fallback routing
 - a local Docker Compose environment that mirrors the production request flow
 - a production deployment flow using packaged static assets, a compiled Go binary, Nginx, and a restart + health-check step
@@ -43,24 +43,27 @@ In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloud
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 18, TypeScript, Tailwind CSS, Webpack |
+| Frontend | React 19, TypeScript, Tailwind CSS 4, Vite |
 | Backend | Go, `net/http` |
-| Build Tooling | Webpack, PostCSS, ts-loader, MiniCssExtractPlugin |
+| Build Tooling | Vite, @tailwindcss/vite, ESLint, Prettier, Vitest |
 | Local Dev Topology | Docker, Docker Compose, Nginx |
 | Production Infrastructure | Nginx, Cloudflare, AWS EC2, systemd |
+| CI/CD | GitHub Actions (lint, test, build, compose smoke test), Dependabot, manual approval-gated deploy |
 | Deployment | Bash, `scp`, `rsync`, health-check verification |
 
 ---
 
 ## Key Technical Highlights
 
-- Custom Webpack pipeline with separate base, development, and production configs
+- Vite build with a type-check gate, content-hashed assets under `/assets/`, and long-lived caching scoped to them
 - React component architecture backed by TypeScript interfaces
 - Accessible modal behavior using custom `useEscapeKey` and `useFocusTrap` hooks
 - Dark mode implemented with React context, class-based Tailwind toggling, and `localStorage` persistence
 - Image preloading helpers used to reduce visible asset pop-in before animated content is shown
 - Go SPA handler that serves static assets directly and falls back to `index.html` for client-side routing
 - Local Docker Compose flow that mirrors the production request path: Nginx → Go server → static assets
+- Content-Security-Policy and baseline security headers set by Go middleware
+- CI that lints, type-checks and tests both halves, builds the Go server for amd64 and arm64, and smoke-tests the full Nginx → Go → static stack
 - Deployment script that packages artifacts, syncs static files, replaces the Go binary, restarts the service, and verifies `/healthz`
 
 ---
@@ -69,22 +72,21 @@ In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloud
 
 ```text
 ├── client/
+│   ├── public/                  # Copied as-is to the build root (favicon, robots, sitemap)
 │   ├── src/
-│   │   ├── components/          # React UI components and theme provider
+│   │   ├── components/          # React UI components, theme provider, and tests
 │   │   ├── data/                # Structured project data used by the UI
 │   │   ├── hooks/               # Custom accessibility and interaction hooks
 │   │   ├── images/              # Image assets bundled into the client build
 │   │   ├── utils/               # Shared browser-side utility helpers
-│   │   ├── index.css            # Tailwind imports and global styles
-│   │   ├── index.html           # HTML template and metadata
+│   │   ├── index.css            # Tailwind import, theme, and global styles
 │   │   └── index.tsx            # React entrypoint
-│   ├── webpack.config.js        # Shared Webpack configuration
-│   ├── webpack.dev.js           # Development Webpack dev-server config
-│   ├── webpack.prod.js          # Production Webpack build config
-│   ├── tailwind.config.js
-│   ├── postcss.config.js
+│   ├── index.html               # HTML entry and metadata (Vite entry point)
+│   ├── vite.config.ts           # Vite, Tailwind, and Vitest configuration
+│   ├── eslint.config.js
 │   ├── package.json
-│   └── tsconfig.json
+│   ├── tsconfig.json            # App type-check settings
+│   └── tsconfig.node.json       # Type-check settings for config files
 ├── server/
 │   ├── cmd/
 │   │   └── api/
@@ -103,6 +105,10 @@ In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloud
 ├── scripts/
 │   ├── deploy.sh                # Package upload and restart script
 │   └── shutdown-dev.sh
+├── .github/
+│   ├── workflows/ci.yml         # Lint, test, build, and smoke test on every PR
+│   ├── workflows/deploy.yml     # Manual, approval-gated production deploy
+│   └── dependabot.yml
 ├── docker-compose.yml           # Local multi-container environment
 ├── Makefile                     # Common build, package, and deploy commands
 └── README.md
@@ -192,15 +198,15 @@ This workflow mirrors the production request topology more closely than running 
 
 ### Frontend-Only Development
 
-The repository also includes a Webpack dev-server workflow for direct client iteration.
+For fast client iteration with hot module replacement, use the Vite dev server.
 
 ```bash
 cd client
 npm install
-npm start
+npm run dev
 ```
 
-That starts `webpack-dev-server` using `webpack.dev.js` on port `3000`.
+That serves the app on port `3000`. Other client scripts: `npm run lint`, `npm run typecheck`, `npm test`, `npm run format`.
 
 ---
 
@@ -230,6 +236,18 @@ The server reads configuration from environment variables in `server/internal/co
 
 ---
 
+## Checks and CI
+
+```bash
+make check
+```
+
+Runs the same checks as CI: Prettier, ESLint, `tsc` and Vitest for the client; `go vet`, `go test -race` and `golangci-lint` for the server (using the Docker image if `golangci-lint` is not installed).
+
+`.github/workflows/ci.yml` runs these on every pull request and push to `main`, builds the Go server for both amd64 and arm64, and then brings up the Docker Compose stack and probes it through Nginx. Dependabot opens weekly grouped updates for npm, Go modules, GitHub Actions, and Docker base images.
+
+---
+
 ## Build and Packaging
 
 ```bash
@@ -256,8 +274,10 @@ Packages deployable artifacts into `dist/`:
 
 ```bash
 export DEPLOY_HOST=your-ec2-host
-make deploy
+make deploy                 # or: make deploy GOARCH=arm64 for a Graviton host
 ```
+
+The same deploy can run from GitHub Actions via the manual **Deploy** workflow. It needs a `production` environment (add required reviewers so every run needs approval) with secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, and `DEPLOY_KNOWN_HOSTS`, and optionally a `DEPLOY_USER` variable.
 
 The deployment script performs the following steps:
 
@@ -275,11 +295,11 @@ Production deployment in this repository is based on a compiled Go binary and co
 
 ## Design Decisions
 
-**Why a custom Webpack setup?**  
-This project uses explicit Webpack configuration so the build pipeline is visible in the repository. The configuration shows the application entrypoint, asset rules, CSS processing, HTML template generation, and separate development and production behavior.
+**Why Vite?**  
+The project originally used a hand-written Webpack config. Vite replaces three config files and a dozen loaders with one short `vite.config.ts`, gives near-instant dev server startup and HMR, and is the build tool the React ecosystem has standardized on. Output still lands in `client/build`, so packaging and deployment did not change.
 
 **Why Tailwind CSS?**  
-Tailwind keeps styling close to the component markup and works cleanly with the existing build pipeline through PostCSS. The project uses class-based dark mode and production CSS extraction.
+Tailwind keeps styling close to the component markup. Version 4 is configured in CSS (`index.css`) and plugs into Vite directly, with class-based dark mode via `@custom-variant`.
 
 **Why custom hooks for modal behavior?**  
 The project detail dialog uses `useEscapeKey` and `useFocusTrap` to implement modal keyboard behavior directly in application code. This makes the accessibility behavior visible and reusable without introducing a separate UI framework.
@@ -304,8 +324,8 @@ The Compose environment mirrors the production-style flow more closely than a pu
 - [ ] Replace early learning projects with more advanced software projects
 - [ ] Expand backend middleware and API surface as server needs grow
 - [ ] Add database-backed features when the site requires persisted data
-- [ ] Improve SEO and social preview metadata
-- [ ] Add CI/CD automation for build and deployment validation
+- [x] Improve SEO and social preview metadata
+- [x] Add CI/CD automation for build and deployment validation
 
 ---
 
