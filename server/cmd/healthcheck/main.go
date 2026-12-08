@@ -1,3 +1,4 @@
+// Command healthcheck exits 0 when the local server's /healthz returns 200.
 package main
 
 import (
@@ -17,7 +18,11 @@ func main() {
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Get("http://localhost:" + port + "/healthz")
-	if err != nil || resp.StatusCode != http.StatusOK {
+	if err != nil {
+		os.Exit(1)
+	}
+	_ = resp.Body.Close() // the status code is all that matters here
+	if resp.StatusCode != http.StatusOK {
 		os.Exit(1)
 	}
 }

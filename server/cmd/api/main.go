@@ -1,7 +1,10 @@
+// Command api serves the React build and the JSON API.
 package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -15,16 +18,24 @@ import (
 )
 
 func main() {
+	// run owns every deferred cleanup, so they all complete before we exit
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+	log.Println("server stopped gracefully")
+}
+
+func run() error {
 	cfg := config.Load()
 
-	// Rate limiter for API routes — 20 requests per minute per IP.
+	// Rate limiter for API routes: 20 requests per minute per IP.
 	// Static assets are excluded since browsers/Cloudflare cache them.
 	apiLimiter := middleware.NewRateLimiter(20, 1*time.Minute)
 	defer apiLimiter.Stop()
 
 	mux := http.NewServeMux()
 
-	// Health & diagnostic endpoints (not rate-limited — used by monitoring)
+	// Health & diagnostic endpoints (not rate-limited, used by monitoring)
 	mux.HandleFunc("/healthz", handlers.HealthHandler)
 
 	// Mount API under /api (rate-limited)
@@ -49,17 +60,26 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Start the server in a goroutine so the main goroutine can wait for signals
+	// Serve in a goroutine so this one can wait for either a signal or a
+	// listener failure (port in use, for example).
+	serveErr := make(chan error, 1)
 	go func() {
 		log.Printf("env=%s | listening on :%s | static=%s", cfg.Env, cfg.Port, cfg.StaticDir)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server error: %v", err)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
 		}
+		close(serveErr)
 	}()
 
-	// Block until a shutdown signal is received
-	<-ctx.Done()
-	log.Println("shutdown signal received, draining connections...")
+	select {
+	case err, failed := <-serveErr:
+		if failed {
+			return fmt.Errorf("server error: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		log.Println("shutdown signal received, draining connections...")
+	}
 
 	// Give in-flight requests a deadline to complete before forcing a stop.
 	// This should be shorter than the systemd stop_grace_period (20s in docker-compose).
@@ -67,8 +87,7 @@ func main() {
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("forced shutdown: %v", err)
+		return fmt.Errorf("forced shutdown: %w", err)
 	}
-
-	log.Println("server stopped gracefully")
+	return nil
 }

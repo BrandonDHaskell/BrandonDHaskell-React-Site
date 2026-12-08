@@ -1,31 +1,33 @@
+// Package handlers holds the HTTP handlers for the API and the SPA file server.
 package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// HealthHandler reports liveness for nginx, systemd and Docker health checks.
 func HealthHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
+	writeJSON(w, map[string]string{
 		"status": "ok",
 	})
 }
 
+// HelloHandler is a placeholder API endpoint.
 func HelloHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
+	writeJSON(w, map[string]string{
 		"message": "Hello from Go backend",
 	})
 }
@@ -62,4 +64,13 @@ func SPAHandler(staticDir string) http.Handler {
 		// File exists — serve it directly
 		fs.ServeHTTP(w, r)
 	})
+}
+
+// writeJSON encodes v as the response body. Headers are already sent by the
+// time encoding fails, so the error can only be logged.
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Error("writing JSON response", "err", err)
+	}
 }

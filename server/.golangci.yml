@@ -1,0 +1,18 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - gocritic
+    - govet
+    - ineffassign
+    - revive
+    - staticcheck # includes the former gosimple checks
+    - unused
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

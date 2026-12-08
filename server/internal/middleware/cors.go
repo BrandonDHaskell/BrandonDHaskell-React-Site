@@ -1,3 +1,4 @@
+// Package middleware provides the HTTP middleware chain wrapped around the mux.
 package middleware
 
 import "net/http"
