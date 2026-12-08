@@ -78,7 +78,7 @@ func TestSecureHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	SecureHeaders(okHandler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
-	for _, h := range []string{"X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"} {
+	for _, h := range []string{"X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy", "Content-Security-Policy"} {
 		if rec.Header().Get(h) == "" {
 			t.Errorf("missing %s", h)
 		}
