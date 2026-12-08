@@ -1,6 +1,6 @@
-import React from "react";
 import HeroActions from "./HeroActions";
 import HeroChips from "./HeroChips";
+import type React from "react";
 
 interface HeroCopyProps {
   /** Which stagger elements are visible (drives the entrance animation) */
@@ -8,7 +8,7 @@ interface HeroCopyProps {
 }
 
 /** Shared transition + transform class based on visibility state */
-const reveal = (isVisible: boolean): string =>
+const reveal = (isVisible: boolean | undefined): string =>
   isVisible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0";
 
 const HeroCopy: React.FC<HeroCopyProps> = ({ visible }) => (

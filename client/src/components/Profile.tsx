@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import HeroCopy from "./hero/Hero";
 import HeroVisual from "./hero/HeroVisual";
+import type React from "react";
 
 /** Number of stagger steps in HeroCopy (eyebrow, headline, paragraph, role, CTAs, chips) */
 const STAGGER_COUNT = 6;

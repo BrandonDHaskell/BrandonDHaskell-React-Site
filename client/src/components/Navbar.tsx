@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import { useTheme } from "./ThemeContext";
+import { useState } from "react";
+import useTheme from "../hooks/useTheme";
 import { GitHubIcon, LinkedInIcon } from "./Icons";
+import type React from "react";
 
 const Navbar: React.FC = () => {
   const { dark, toggleTheme } = useTheme();

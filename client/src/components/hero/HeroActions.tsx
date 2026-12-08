@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 
 const HeroActions: React.FC = () => (
   <div className="flex flex-wrap gap-3 pt-6">

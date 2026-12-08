@@ -1,5 +1,5 @@
-import React from "react";
 import ProjectList from "./ProjectList";
+import type React from "react";
 
 const Projects: React.FC = () => {
   return (

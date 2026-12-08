@@ -1,22 +1,6 @@
-import React, {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useCallback,
-} from "react";
-
-interface ThemeContextType {
-  dark: boolean;
-  toggleTheme: () => void;
-}
-
-const ThemeContext = createContext<ThemeContextType>({
-  dark: false,
-  toggleTheme: () => {},
-});
-
-export const useTheme = () => useContext(ThemeContext);
+import { useState, useEffect, useCallback } from "react";
+import { ThemeContext } from "../hooks/useTheme";
+import type React from "react";
 
 /**
  * Resolves the initial theme preference:
@@ -53,5 +37,3 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     </ThemeContext.Provider>
   );
 };
-
-export default ThemeContext;

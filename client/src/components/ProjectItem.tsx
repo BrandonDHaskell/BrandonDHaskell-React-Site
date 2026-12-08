@@ -1,5 +1,5 @@
 import React, { useCallback } from "react";
-import { ProjectDetailData } from "./ProjectDetail";
+import type { ProjectDetailData } from "./ProjectDetail";
 
 interface ProjectItemProps {
   project: ProjectDetailData;

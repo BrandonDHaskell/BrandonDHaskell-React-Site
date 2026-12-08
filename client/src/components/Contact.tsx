@@ -1,5 +1,5 @@
-import React from "react";
 import { GitHubIcon, LinkedInIcon } from "./Icons";
+import type React from "react";
 
 const Contact: React.FC = () => {
   return (

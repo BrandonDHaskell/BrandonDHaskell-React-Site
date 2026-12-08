@@ -1,4 +1,5 @@
-import { useEffect, useRef, RefObject } from "react";
+import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 
 const FOCUSABLE_SELECTORS = [
   "a[href]",
@@ -15,10 +16,8 @@ const FOCUSABLE_SELECTORS = [
  * boundaries, wraps focus to the opposite end. Restores focus to the
  * previously active element on unmount.
  */
-const useFocusTrap = <T extends HTMLElement>(): RefObject<T> => {
-  // null! tells TS the ref is non-nullable once attached to a DOM node,
-  // which satisfies React 18's LegacyRef<T> prop constraint.
-  const containerRef = useRef<T>(null!);
+const useFocusTrap = <T extends HTMLElement>(): RefObject<T | null> => {
+  const containerRef = useRef<T>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -26,24 +25,22 @@ const useFocusTrap = <T extends HTMLElement>(): RefObject<T> => {
     if (!container) return;
 
     // Remember what was focused before the trap opened
-    previousFocusRef.current = document.activeElement as HTMLElement;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
 
     // Move focus into the container
-    const focusableElements =
-      container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTORS);
-    if (focusableElements.length > 0) {
-      focusableElements[0].focus();
-    }
+    container.querySelector<HTMLElement>(FOCUSABLE_SELECTORS)?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
 
       const focusable =
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTORS);
-      if (focusable.length === 0) return;
-
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
 
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();

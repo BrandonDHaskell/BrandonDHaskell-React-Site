@@ -1,7 +1,8 @@
-import React, { useCallback } from "react";
+import { useCallback } from "react";
 import useEscapeKey from "../hooks/useEscapeKey";
 import useFocusTrap from "../hooks/useFocusTrap";
 import useScrollLock from "../hooks/useScrollLock";
+import type React from "react";
 
 export interface ProjectDetailData {
   name: string;

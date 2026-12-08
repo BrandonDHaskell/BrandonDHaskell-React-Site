@@ -1,4 +1,4 @@
-import { ProjectDetailData } from "../components/ProjectDetail";
+import type { ProjectDetailData } from "../components/ProjectDetail";
 
 const projects: ProjectDetailData[] = [
   {

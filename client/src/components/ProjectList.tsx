@@ -1,30 +1,32 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import ProjectItem from "./ProjectItem";
-import ProjectDetail, { ProjectDetailData } from "./ProjectDetail";
+import { useState, useEffect, useCallback } from "react";
 import projects from "../data/projects";
 import { preLoadImages } from "../utils/imagePreload";
+import ProjectDetail, { type ProjectDetailData } from "./ProjectDetail";
+import ProjectItem from "./ProjectItem";
+import type React from "react";
+
+// Only preload images that are actually used by active projects
+const imageSources = projects
+  .map((p) => p.imgSrc)
+  .filter((src): src is string => Boolean(src));
 
 const ProjectList: React.FC = () => {
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(imageSources.length > 0);
   const [selectedProject, setSelectedProject] =
     useState<ProjectDetailData | null>(null);
 
-  // Only preload images that are actually used by active projects
-  const imageSources = useMemo(
-    () =>
-      projects
-        .map((p) => p.imgSrc)
-        .filter((src): src is string => Boolean(src)),
-    [],
-  );
-
   useEffect(() => {
-    if (imageSources.length === 0) {
-      setLoading(false);
-      return;
-    }
-    preLoadImages(imageSources).then(() => setLoading(false));
-  }, [imageSources]);
+    if (imageSources.length === 0) return;
+
+    let cancelled = false;
+    // preLoadImages logs failures itself and never rejects
+    void preLoadImages(imageSources).then(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSelectProject = useCallback((project: ProjectDetailData) => {
     setSelectedProject(project);

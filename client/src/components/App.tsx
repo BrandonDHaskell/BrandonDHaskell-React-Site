@@ -1,9 +1,9 @@
-import React from "react";
-import { ThemeProvider } from "./ThemeContext";
+import Contact from "./Contact";
 import Navbar from "./Navbar";
 import Profile from "./Profile";
 import Projects from "./Projects";
-import Contact from "./Contact";
+import { ThemeProvider } from "./ThemeContext";
+import type React from "react";
 
 const App: React.FC = () => {
   return (
