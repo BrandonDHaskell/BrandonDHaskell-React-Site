@@ -1,7 +1,27 @@
-@import "tailwindcss/base";
-@import "tailwindcss/components";
-@import "tailwindcss/utilities";
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Oxygen+Mono&display=swap');
+@import "tailwindcss";
+
+/* Dark mode follows the .dark class that index.html and ThemeContext set on <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  Tailwind v4 changed two preflight defaults that this site relied on in v3:
+  borders now default to currentcolor, and buttons no longer get a pointer
+  cursor. Restore the v3 behavior rather than touching every component.
+*/
+@layer base {
+    *,
+    ::after,
+    ::before,
+    ::backdrop,
+    ::file-selector-button {
+        border-color: var(--color-gray-200, currentcolor);
+    }
+
+    button:not(:disabled),
+    [role="button"]:not(:disabled) {
+        cursor: pointer;
+    }
+}
 
 html {
     scroll-behavior: smooth;

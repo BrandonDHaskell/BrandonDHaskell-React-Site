@@ -26,7 +26,7 @@ const HeroCopy: React.FC<HeroCopyProps> = ({ visible }) => (
 
         {/* Headline */}
         <h1
-            className={`title-font text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight pt-3
+            className={`title-font text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight sm:leading-10 lg:leading-none pt-3
                         text-gray-900 dark:text-gray-100
                         transition-all duration-600 ease-out ${reveal(visible[1])}`}
         >

@@ -12,7 +12,7 @@ const App: React.FC = () => {
                 {/* Skip navigation link for keyboard/screen-reader users */}
                 <a
                     href="#profile"
-                    className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[100] focus:px-4 focus:py-2 focus:bg-sky-500 focus:text-white focus:rounded-md focus:text-sm title-font"
+                    className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-100 focus:px-4 focus:py-2 focus:bg-sky-500 focus:text-white focus:rounded-md focus:text-sm title-font"
                 >
                     Skip to content
                 </a>

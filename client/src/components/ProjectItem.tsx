@@ -38,7 +38,7 @@ const ProjectItem: React.FC<ProjectItemProps> = React.memo(({ project, onSelect 
             </p>
             {imgSrc && (
                 <img
-                    className="rounded border border-gray-200 dark:border-gray-700 mb-3"
+                    className="rounded-sm border border-gray-200 dark:border-gray-700 mb-3"
                     src={imgSrc}
                     alt={`${name} screenshot`}
                     loading="lazy"

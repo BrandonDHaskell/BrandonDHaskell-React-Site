@@ -126,38 +126,38 @@ const HeroVisual: React.FC = () => {
       className="
         relative flex flex-col w-full min-h-[400px] lg:min-h-[460px]
         rounded-2xl lg:rounded-3xl overflow-hidden
-        [--hero-bg:theme(colors.white)]
-        [--hero-border:theme(colors.slate.200)]
-        [--hero-grid:theme(colors.slate.400)]
-        [--hero-label:theme(colors.slate.600)]
-        [--hero-verb:theme(colors.slate.500)]
-        [--hero-verb-active:theme(colors.sky.600)]
-        [--hero-node-core:theme(colors.white)]
-        [--hero-node-stroke:theme(colors.sky.600)]
-        [--hero-node-dot:theme(colors.sky.500)]
-        [--hero-edge:theme(colors.sky.600)]
-        [--hero-pulse:theme(colors.sky.500)]
+        [--hero-bg:var(--color-white)]
+        [--hero-border:var(--color-slate-200)]
+        [--hero-grid:var(--color-slate-400)]
+        [--hero-label:var(--color-slate-600)]
+        [--hero-verb:var(--color-slate-500)]
+        [--hero-verb-active:var(--color-sky-600)]
+        [--hero-node-core:var(--color-white)]
+        [--hero-node-stroke:var(--color-sky-600)]
+        [--hero-node-dot:var(--color-sky-500)]
+        [--hero-edge:var(--color-sky-600)]
+        [--hero-pulse:var(--color-sky-500)]
         [--hero-glow:rgba(14,165,233,0.10)]
         [--hero-shadow:rgba(14,165,233,0.08)]
-        [--hero-readout-bg:theme(colors.slate.50)]
-        [--hero-readout-border:theme(colors.slate.200)]
-        [--hero-readout-text:theme(colors.slate.600)]
-        dark:[--hero-bg:theme(colors.slate.950)]
-        dark:[--hero-border:theme(colors.slate.800)]
-        dark:[--hero-grid:theme(colors.slate.500)]
-        dark:[--hero-label:theme(colors.slate.300)]
-        dark:[--hero-verb:theme(colors.slate.500)]
-        dark:[--hero-verb-active:theme(colors.sky.300)]
-        dark:[--hero-node-core:theme(colors.slate.900)]
-        dark:[--hero-node-stroke:theme(colors.sky.400)]
-        dark:[--hero-node-dot:theme(colors.sky.300)]
-        dark:[--hero-edge:theme(colors.sky.400)]
-        dark:[--hero-pulse:theme(colors.sky.300)]
+        [--hero-readout-bg:var(--color-slate-50)]
+        [--hero-readout-border:var(--color-slate-200)]
+        [--hero-readout-text:var(--color-slate-600)]
+        dark:[--hero-bg:var(--color-slate-950)]
+        dark:[--hero-border:var(--color-slate-800)]
+        dark:[--hero-grid:var(--color-slate-500)]
+        dark:[--hero-label:var(--color-slate-300)]
+        dark:[--hero-verb:var(--color-slate-500)]
+        dark:[--hero-verb-active:var(--color-sky-300)]
+        dark:[--hero-node-core:var(--color-slate-900)]
+        dark:[--hero-node-stroke:var(--color-sky-400)]
+        dark:[--hero-node-dot:var(--color-sky-300)]
+        dark:[--hero-edge:var(--color-sky-400)]
+        dark:[--hero-pulse:var(--color-sky-300)]
         dark:[--hero-glow:rgba(14,165,233,0.08)]
         dark:[--hero-shadow:rgba(14,165,233,0.10)]
-        dark:[--hero-readout-bg:theme(colors.slate.900)]
-        dark:[--hero-readout-border:theme(colors.slate.800)]
-        dark:[--hero-readout-text:theme(colors.slate.400)]
+        dark:[--hero-readout-bg:var(--color-slate-900)]
+        dark:[--hero-readout-border:var(--color-slate-800)]
+        dark:[--hero-readout-text:var(--color-slate-400)]
       "
       style={{
         backgroundColor: "var(--hero-bg)",
@@ -340,7 +340,7 @@ const HeroVisual: React.FC = () => {
       {/* Hover readout: cycle name by default, the transition detail on hover */}
       <div className="relative w-full px-5 pb-5">
         <div
-          className="rounded-xl px-4 py-3 min-h-[3.25rem] flex items-center text-sm leading-relaxed"
+          className="rounded-xl px-4 py-3 min-h-13 flex items-center text-sm leading-relaxed"
           style={{
             backgroundColor: "var(--hero-readout-bg)",
             border: "1px solid var(--hero-readout-border)",
