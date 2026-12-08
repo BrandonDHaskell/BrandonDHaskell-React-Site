@@ -1,33 +1,44 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BrandonDHaskell</title>
     <link rel="icon" type="image/webp" href="/Profile_Pic_2_small.webp" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Oxygen+Mono&display=swap" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Oxygen+Mono&display=swap"
+    />
 
     <meta property="og:title" content="Brandon Haskell" />
     <meta property="og:description" content="My personal website" />
     <meta property="og:url" content="https://www.BrandonDHaskell.com" />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="https://www.BrandonDHaskell.com/Profile_Pic_2_small.webp" />
-    <meta name="description" content="Brandon Haskell — technical systems and operations professional. Portfolio of software projects, professional background, and contact information." />
+    <meta
+      property="og:image"
+      content="https://www.BrandonDHaskell.com/Profile_Pic_2_small.webp"
+    />
+    <meta
+      name="description"
+      content="Brandon Haskell — technical systems and operations professional. Portfolio of software projects, professional background, and contact information."
+    />
 
     <!-- Resolve theme before first paint to prevent light/dark flash -->
     <script>
-        (function () {
-            var saved = localStorage.getItem("theme");
-            var prefersDark = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-            if (prefersDark) document.documentElement.classList.add("dark");
-        })();
+      (function () {
+        var saved = localStorage.getItem("theme");
+        var prefersDark =
+          saved === "dark" ||
+          (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (prefersDark) document.documentElement.classList.add("dark");
+      })();
     </script>
-</head>
-<body>
+  </head>
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/index.tsx"></script>
-</body>
+  </body>
 </html>

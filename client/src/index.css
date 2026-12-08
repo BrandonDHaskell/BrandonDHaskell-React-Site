@@ -9,49 +9,51 @@
   cursor. Restore the v3 behavior rather than touching every component.
 */
 @layer base {
-    *,
-    ::after,
-    ::before,
-    ::backdrop,
-    ::file-selector-button {
-        border-color: var(--color-gray-200, currentcolor);
-    }
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
 
-    button:not(:disabled),
-    [role="button"]:not(:disabled) {
-        cursor: pointer;
-    }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 html {
-    scroll-behavior: smooth;
+  scroll-behavior: smooth;
 }
 
 body {
-    font-family: 'Oxygen Mono', monospace;
-    transition: background-color 0.3s, color 0.3s;
+  font-family: "Oxygen Mono", monospace;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
 }
-  
+
 .title-font {
-    font-family: 'JetBrains Mono', monospace; 
+  font-family: "JetBrains Mono", monospace;
 }
 
 /* Respect user motion preferences — freeze SVG animations and reduce transitions */
 @media (prefers-reduced-motion: reduce) {
-    html {
-        scroll-behavior: auto;
-    }
+  html {
+    scroll-behavior: auto;
+  }
 
-    *,
-    *::before,
-    *::after {
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-    }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 
-    svg animate,
-    svg animateTransform {
-        dur: 0.01ms;
-    }
+  svg animate,
+  svg animateTransform {
+    dur: 0.01ms;
+  }
 }

@@ -99,7 +99,7 @@ const usePrefersReducedMotion = (): boolean => {
   const [reduced, setReduced] = useState<boolean>(
     () =>
       typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
 
   useEffect(() => {
@@ -209,11 +209,11 @@ const HeroVisual: React.FC = () => {
         <desc>
           A continuous reliability cycle of five stages arranged in a ring:
           operations, automation, systems, monitoring, and reporting. Arrows run
-          clockwise between the stages. Operations codifies toil into automation,
-          automation deploys to systems, systems emit telemetry observed by
-          monitoring, monitoring measures against service level objectives to
-          produce reporting, and reporting feeds back to operations to self-heal
-          and harden, continuously.
+          clockwise between the stages. Operations codifies toil into
+          automation, automation deploys to systems, systems emit telemetry
+          observed by monitoring, monitoring measures against service level
+          objectives to produce reporting, and reporting feeds back to
+          operations to self-heal and harden, continuously.
         </desc>
 
         <defs>
@@ -320,7 +320,12 @@ const HeroVisual: React.FC = () => {
                 stroke="var(--hero-node-stroke)"
                 strokeWidth="1.6"
               />
-              <circle cx={pos.x} cy={pos.y} r="4.5" fill="var(--hero-node-dot)" />
+              <circle
+                cx={pos.x}
+                cy={pos.y}
+                r="4.5"
+                fill="var(--hero-node-dot)"
+              />
               <text
                 x={labelPos.x}
                 y={labelPos.y}
@@ -363,7 +368,11 @@ const HeroVisual: React.FC = () => {
             </span>
           ) : (
             <span
-              style={{ fontFamily: MONO, letterSpacing: "0.04em", opacity: 0.85 }}
+              style={{
+                fontFamily: MONO,
+                letterSpacing: "0.04em",
+                opacity: 0.85,
+              }}
             >
               Operations reliability cycle
             </span>
