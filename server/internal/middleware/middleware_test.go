@@ -18,7 +18,7 @@ func TestRateLimiterBlocksAfterMax(t *testing.T) {
 
 	do := func(ip string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/hello", nil)
-		req.Header.Set("X-Real-IP", ip)
+		req.Header.Set("CF-Connecting-IP", ip)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
