@@ -3,14 +3,14 @@ package handlers
 
 import (
 	"encoding/json"
+	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
-// HealthHandler reports liveness for nginx, systemd and Docker health checks.
+// HealthHandler reports liveness for the deploy script, uptime check and Docker health checks.
 func HealthHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -32,38 +32,49 @@ func HelloHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SPAHandler serves static files from the given directory. If the requested
-// file does not exist, it falls back to index.html so that React's client-side
-// router can handle the path.
+// SPAHandler serves files from root and falls back to index.html for any
+// path that is not a regular file, so React's client-side router can handle
+// it. Directories never get a listing, and dotfiles (such as dist/.gitkeep)
+// are treated as missing.
 //
-// The resolved path is verified to remain within staticDir to prevent
-// directory traversal attacks (e.g. GET /../../etc/passwd).
-func SPAHandler(staticDir string) http.Handler {
-	// Resolve once at startup so every request compares against the same root
-	absStaticDir, err := filepath.Abs(staticDir)
-	if err != nil {
-		panic("SPAHandler: unable to resolve static directory: " + err.Error())
-	}
-
-	fs := http.FileServer(http.Dir(absStaticDir))
+// http.FileServerFS and http.ServeFileFS reject any ".." in the request
+// path with 400, and fs.FS cannot open names outside root, so traversal
+// such as GET /../../etc/passwd cannot escape.
+func SPAHandler(root fs.FS) http.Handler {
+	files := http.FileServerFS(root)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Resolve the requested path and ensure it stays within the static root
-		requested := filepath.Join(absStaticDir, filepath.Clean(r.URL.Path))
-		if !strings.HasPrefix(requested, absStaticDir+string(filepath.Separator)) && requested != absStaticDir {
-			http.Error(w, "forbidden", http.StatusForbidden)
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+
+		if !isServable(root, name) {
+			// The HTML must be revalidated so a deploy is picked up at once;
+			// it is what points at the new hashed assets.
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFileFS(w, r, root, "index.html")
 			return
 		}
 
-		// If the file doesn't exist on disk, fall back to index.html for SPA routing
-		if _, err := os.Stat(requested); os.IsNotExist(err) {
-			http.ServeFile(w, r, filepath.Join(absStaticDir, "index.html"))
-			return
+		// Vite content-hashes every file under assets/, so a URL there
+		// never changes meaning and can be cached for good.
+		if strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
-
-		// File exists — serve it directly
-		fs.ServeHTTP(w, r)
+		files.ServeHTTP(w, r)
 	})
+}
+
+// isServable reports whether name is a regular, non-hidden file in root.
+func isServable(root fs.FS, name string) bool {
+	if name == "" || name == "index.html" {
+		return false
+	}
+	for segment := range strings.SplitSeq(name, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return false
+		}
+	}
+	info, err := fs.Stat(root, name)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // writeJSON encodes v as the response body. Headers are already sent by the

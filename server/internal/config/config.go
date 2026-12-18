@@ -10,31 +10,41 @@ import (
 
 // Config is the server's runtime configuration.
 type Config struct {
-	Port      string
-	Env       string
+	// BindAddr defaults to loopback: in production only cloudflared on the
+	// same host may reach the server. Containers set it to 0.0.0.0.
+	BindAddr string
+	Port     string
+	Env      string
+
+	// StaticDir overrides the embedded client build when set.
 	StaticDir string
 
 	// Comma-separated list of allowed CORS origins.
 	// Defaults to the production domain; set CORS_ORIGINS="*" only for local dev.
 	CORSOrigins []string
 
-	// Future use — leave empty until features require them
+	// Reserved for upcoming features; unused today
 	DatabaseURL   string
 	SessionSecret string
 }
 
-// Load reads Config from the environment, exiting if STATIC_DIR is unusable.
+// Load reads Config from the environment, exiting if STATIC_DIR is set but
+// unusable.
 func Load() Config {
 	cfg := Config{
+		BindAddr:      envOrDefault("BIND_ADDR", "127.0.0.1"),
 		Port:          envOrDefault("PORT", "4000"),
 		Env:           envOrDefault("GO_ENV", "development"),
-		StaticDir:     envOrDefault("STATIC_DIR", "./static"),
+		StaticDir:     os.Getenv("STATIC_DIR"),
 		CORSOrigins:   parseOrigins(envOrDefault("CORS_ORIGINS", "https://brandondhaskell.com,https://www.brandondhaskell.com")),
 		DatabaseURL:   os.Getenv("DATABASE_URL"),
 		SessionSecret: os.Getenv("SESSION_SECRET"),
 	}
 
-	// Resolve static dir to absolute path and validate
+	if cfg.StaticDir == "" {
+		return cfg
+	}
+
 	abs, err := filepath.Abs(cfg.StaticDir)
 	if err != nil {
 		log.Fatalf("invalid STATIC_DIR path: %v", err)
