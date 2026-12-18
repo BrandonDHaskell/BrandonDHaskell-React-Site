@@ -71,11 +71,13 @@ jobs:
       - name: Shellcheck
         run: shellcheck deploy/site-activate dist/bootstrap.sh scripts/*.sh
       - name: Verify systemd units
-        # Only the binaries are missing on the runner; any other finding fails
+        # The runner lacks the binaries and warns about its own units; any
+        # other finding about our two units fails the job
         run: |
           out=$(systemd-analyze verify deploy/site.service deploy/cloudflared.service 2>&1 || true)
           echo "$out"
-          ! echo "$out" | grep -v 'is not executable: No such file or directory' | grep -q .
+          ! echo "$out" | grep -E '(^|/)(site|cloudflared)\.service' |
+            grep -v 'is not executable: No such file or directory' | grep -q .
 
   smoke:
     name: Compose smoke test
