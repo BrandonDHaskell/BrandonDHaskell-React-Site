@@ -1,0 +1,23 @@
+name: Uptime
+
+# A failed scheduled run emails whoever last changed the cron line. GitHub
+# disables schedules after 60 days without repository activity; re-enable
+# from the Actions tab if that happens.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe the live site
+        run: |
+          set -euo pipefail
+          url=https://brandondhaskell.com
+          curl -fsS --retry 3 --retry-delay 20 --retry-all-errors "$url/healthz"
+          curl -fsS --retry 3 --retry-delay 20 --retry-all-errors "$url/" | grep -q '<div id="root">'
