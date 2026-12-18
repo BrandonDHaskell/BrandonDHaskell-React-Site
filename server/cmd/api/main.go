@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 	"BrandonDHaskell-React-Site/server/internal/config"
 	"BrandonDHaskell-React-Site/server/internal/handlers"
 	"BrandonDHaskell-React-Site/server/internal/middleware"
+	"BrandonDHaskell-React-Site/server/internal/web"
 )
 
 func main() {
@@ -27,6 +29,11 @@ func main() {
 
 func run() error {
 	cfg := config.Load()
+
+	static, err := web.FS(cfg.StaticDir)
+	if err != nil {
+		return err
+	}
 
 	// Rate limiter for API routes: 20 requests per minute per IP.
 	// Static assets are excluded since browsers/Cloudflare cache them.
@@ -42,13 +49,13 @@ func run() error {
 	mux.Handle("/api/hello", apiLimiter.Limit(http.HandlerFunc(handlers.HelloHandler)))
 
 	// Serve React static build with SPA fallback
-	mux.Handle("/", handlers.SPAHandler(cfg.StaticDir))
+	mux.Handle("/", handlers.SPAHandler(static))
 
 	// Apply middleware: Logger → SecureHeaders → CORS → mux
 	handler := middleware.Logger(middleware.SecureHeaders(middleware.CORS(cfg.CORSOrigins)(mux)))
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
+		Addr:         net.JoinHostPort(cfg.BindAddr, cfg.Port),
 		Handler:      handler,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
@@ -64,7 +71,11 @@ func run() error {
 	// listener failure (port in use, for example).
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Printf("env=%s | listening on :%s | static=%s", cfg.Env, cfg.Port, cfg.StaticDir)
+		source := cfg.StaticDir
+		if source == "" {
+			source = "embedded"
+		}
+		log.Printf("env=%s | listening on %s | static=%s", cfg.Env, srv.Addr, source)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 		}
@@ -82,7 +93,8 @@ func run() error {
 	}
 
 	// Give in-flight requests a deadline to complete before forcing a stop.
-	// This should be shorter than the systemd stop_grace_period (20s in docker-compose).
+	// Keep this under systemd's TimeoutStopSec and Compose's
+	// stop_grace_period (both 20s).
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 

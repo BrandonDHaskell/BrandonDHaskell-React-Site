@@ -1,40 +1,39 @@
-.PHONY: build build-client build-server package deploy dev check check-client check-server clean help
+.PHONY: build build-client build-server release bootstrap dev check check-client check-server clean help
 
 # ──────────────────────────────────────────────
 # Build
 # ──────────────────────────────────────────────
 
-build: build-client build-server ## Build both client and server
+build: build-server ## Build the server binary with the client embedded
 
 build-client: ## Build React production bundle
 	cd client && npm run build
 
-# Target architecture for the deployed binary; override for ARM hosts,
-# e.g. `make deploy GOARCH=arm64` for Graviton or the Pi 5.
+# Lightsail plans are x86_64; override for ARM hosts,
+# e.g. `make build GOARCH=arm64` for Graviton or the Pi 5.
 GOARCH ?= amd64
+EMBED_DIR := server/internal/web/dist
 
-build-server: ## Compile static Linux Go binary for $(GOARCH)
-	cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -o bin/server ./cmd/api
+build-server: build-client ## Compile a static Linux binary for $(GOARCH) with the client embedded
+	find $(EMBED_DIR) -mindepth 1 ! -name .gitkeep -delete
+	cp -r client/build/. $(EMBED_DIR)/
+	cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) \
+		go build -trimpath -ldflags="-s -w" -o bin/server ./cmd/api
 
 # ──────────────────────────────────────────────
-# Package — assemble deploy artifacts
+# Release: the single artifact the deploy workflow ships
 # ──────────────────────────────────────────────
 
 DIST_DIR := dist
 
-package: build ## Build and assemble deploy artifacts into dist/
-	rm -rf $(DIST_DIR)
-	mkdir -p $(DIST_DIR)/static
-	cp server/bin/server $(DIST_DIR)/server
-	cp -r client/build/* $(DIST_DIR)/static/
-	@echo "Deploy artifacts ready in $(DIST_DIR)/"
+release: build-server ## Write dist/server-$(GOARCH) and its SHA-256 checksum
+	mkdir -p $(DIST_DIR)
+	cp server/bin/server $(DIST_DIR)/server-$(GOARCH)
+	cd $(DIST_DIR) && sha256sum server-$(GOARCH) > server-$(GOARCH).sha256
+	@echo "Release artifact ready: $(DIST_DIR)/server-$(GOARCH)"
 
-# ──────────────────────────────────────────────
-# Deploy
-# ──────────────────────────────────────────────
-
-deploy: package ## Build, package, and deploy to production
-	./scripts/deploy.sh
+bootstrap: ## Write dist/bootstrap.sh, the self-contained server setup script
+	./scripts/build-bootstrap.sh deploy/bootstrap.sh $(DIST_DIR)/bootstrap.sh
 
 # ──────────────────────────────────────────────
 # Development
@@ -63,6 +62,7 @@ check-server: ## Vet, lint and race-test the server
 
 clean: ## Remove build artifacts
 	rm -rf client/build server/bin $(DIST_DIR)
+	find $(EMBED_DIR) -mindepth 1 ! -name .gitkeep -delete
 
 # ──────────────────────────────────────────────
 # Help

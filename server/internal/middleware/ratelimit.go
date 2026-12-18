@@ -112,15 +112,16 @@ func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 	})
 }
 
-// extractIP returns the client IP, preferring X-Real-IP (set by Nginx)
-// and falling back to the direct connection address.
+// extractIP returns the visitor's IP. In production the server listens on
+// localhost behind nginx, which overwrites CF-Connecting-IP with the address
+// it verified against Cloudflare's ranges, so the header is trustworthy.
+// Without the header, as in local development, it falls back to the
+// connection's address.
 func extractIP(r *http.Request) string {
-	// Nginx sets X-Real-IP from the actual client address
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
+	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 		return ip
 	}
 
-	// Fallback: strip the port from RemoteAddr
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr

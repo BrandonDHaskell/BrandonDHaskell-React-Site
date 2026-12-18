@@ -5,18 +5,19 @@ node_modules/
 build/
 
 # Deploy artifacts
-deploy/
-dist/
+/dist/
 
-# Server binary
+# Server binary and legacy local static output
 server/bin/
+server/static/
+
+# Client build copied in for go:embed (see server/internal/web)
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
 
 # misc
 .DS_Store
 .vscode/
-
-# Server static build artifacts (populated at deploy time)
-server/static/
 
 # Environment files
 .env

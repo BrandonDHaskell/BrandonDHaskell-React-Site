@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# site-deploy: download a release from GitHub and activate it.
+#
+# Installed by bootstrap.sh to /usr/local/sbin/site-deploy. Run it from a
+# Session Manager shell:
+#
+#   sudo site-deploy                  the latest release
+#   sudo site-deploy release-<sha>    a specific release (or an older one, to roll back)
+#
+# Releases are published by .github/workflows/release.yml. The binary is
+# checked against its published SHA-256 before site-activate installs it.
+set -euo pipefail
+
+readonly CONF=/etc/site/deploy.conf
+readonly INCOMING=/opt/site/incoming
+
+log() { printf 'site-deploy: %s\n' "$*" >&2; }
+die() {
+	log "error: $*"
+	exit 1
+}
+
+fetch() {
+	curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 "$@"
+}
+
+main() {
+	[[ $EUID -eq 0 ]] || die "must run as root"
+	(($# <= 1)) || die "usage: site-deploy [release-<sha>]"
+
+	local repo
+	repo=$(sed -n 's/^SITE_REPO=//p' "$CONF" 2>/dev/null | tail -n 1)
+	[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "SITE_REPO in $CONF is missing or invalid"
+
+	local arch
+	case $(uname -m) in
+	x86_64) arch=amd64 ;;
+	aarch64) arch=arm64 ;;
+	*) die "unsupported architecture $(uname -m)" ;;
+	esac
+
+	local tag=${1:-}
+	if [[ -z $tag ]]; then
+		# GitHub redirects /releases/latest to /releases/tag/<tag>
+		tag=$(curl -fsS --proto '=https' --max-time 30 -o /dev/null -w '%{redirect_url}' "https://github.com/$repo/releases/latest" || true)
+		tag=${tag##*/tag/}
+	fi
+	[[ $tag =~ ^release-[0-9a-f]{7,40}$ ]] || die "no valid release found (got '${tag}')"
+	local sha=${tag#release-}
+
+	# Global, not local: the EXIT trap runs after main has returned
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+
+	local base="https://github.com/$repo/releases/download/$tag"
+	log "downloading $tag ($arch)"
+	fetch -o "$tmp/server" "$base/server-$arch"
+	fetch -o "$tmp/server.sha256" "$base/server-$arch.sha256"
+
+	local expected actual
+	read -r expected _ <"$tmp/server.sha256"
+	read -r actual _ < <(sha256sum <"$tmp/server")
+	[[ $expected =~ ^[0-9a-f]{64}$ && $expected == "$actual" ]] || die "checksum mismatch for $tag"
+
+	install -d -m 0700 "$INCOMING"
+	rm -rf -- "${INCOMING:?}/$sha"
+	install -d -m 0700 "$INCOMING/$sha"
+	install -m 0755 "$tmp/server" "$INCOMING/$sha/server"
+	printf '%s  server\n' "$actual" >"$INCOMING/$sha/server.sha256"
+
+	/usr/local/sbin/site-activate "$sha"
+}
+
+main "$@"

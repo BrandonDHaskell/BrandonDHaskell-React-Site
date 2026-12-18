@@ -1,6 +1,6 @@
-# BrandonDHaskell.com — Personal Portfolio Site
+# BrandonDHaskell.com: Personal Portfolio Site
 
-A personal portfolio website built from scratch with a React + TypeScript frontend and a Go backend. The site is delivered as a single-page application, served by the Go server, reverse-proxied by Nginx in production, and published behind Cloudflare on AWS EC2.
+A personal portfolio website built from scratch with a React + TypeScript frontend and a Go backend. The site is a single-page application embedded in one Go binary, served by nginx on an AWS EC2 instance running Debian 13, behind Cloudflare.
 
 **Live site:** [https://brandondhaskell.com](https://brandondhaskell.com)
 
@@ -12,8 +12,8 @@ This repository is both a portfolio site and a working deployment project. It is
 
 - a React + TypeScript frontend built with Vite, with strict type checking, linting and tests
 - a Go server that serves static assets and provides SPA fallback routing
-- a local Docker Compose environment that mirrors the production request flow
-- a production deployment flow using packaged static assets, a compiled Go binary, Nginx, and a restart + health-check step
+- a local Docker Compose environment that runs the same single-binary artifact as production
+- a release pipeline: every push to `main` that passes CI becomes a signed GitHub Release that the server pulls, health-checks, and rolls back automatically if unhealthy
 
 ---
 
@@ -21,21 +21,19 @@ This repository is both a portfolio site and a working deployment project. It is
 
 ```text
                   ┌────────────┐
-  visitor ──────▶ │ Cloudflare │  (public TLS, CDN, edge proxy)
+  visitor ──────▶ │ Cloudflare │  (public TLS, CDN, Always Use HTTPS)
                   └─────┬──────┘
-                        │ HTTPS
+                        │ HTTPS, Full (strict) + Authenticated Origin Pulls
                   ┌─────▼──────┐
-                  │   Nginx    │  (reverse proxy on origin)
-                  │   :443     │
+                  │   nginx    │  (EC2 t2.micro, Debian 13, :443)
                   └─────┬──────┘
-                        │
+                        │ 127.0.0.1:4000
                   ┌─────▼──────┐
-                  │ Go Server  │  (static files + API)
-                  │   :4000    │
+                  │ Go Server  │  (API + embedded React build)
                   └────────────┘
 ```
 
-In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloudflare Origin Certificate. Nginx forwards requests to the Go server. The Go server serves the React build from disk and falls back to `index.html` for client-side routes.
+Cloudflare connects to nginx with a Cloudflare Origin Certificate and presents its own client certificate, which nginx requires, so requests sent straight to the server are refused. nginx passes the verified visitor IP to the Go server, which serves the embedded React build and falls back to `index.html` for client-side routes. See [docs/deployment.md](docs/deployment.md) for the full setup.
 
 ---
 
@@ -46,25 +44,26 @@ In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloud
 | Frontend | React 19, TypeScript, Tailwind CSS 4, Vite |
 | Backend | Go, `net/http` |
 | Build Tooling | Vite, @tailwindcss/vite, ESLint, Prettier, Vitest |
-| Local Dev Topology | Docker, Docker Compose, Nginx |
-| Production Infrastructure | Nginx, Cloudflare, AWS EC2, systemd |
-| CI/CD | GitHub Actions (lint, test, build, compose smoke test), Dependabot, manual approval-gated deploy |
-| Deployment | Bash, `scp`, `rsync`, health-check verification |
+| Local Dev Topology | Docker, Docker Compose |
+| Production Infrastructure | AWS EC2 (Debian 13), nginx, Cloudflare, systemd, Systems Manager Session Manager |
+| CI/CD | GitHub Actions (lint, test, build, smoke test, signed releases, uptime check), Dependabot |
+| Deployment | Pull-based releases, checksum verification, atomic symlink switch, automatic rollback |
 
 ---
 
 ## Key Technical Highlights
 
-- Vite build with a type-check gate, content-hashed assets under `/assets/`, and long-lived caching scoped to them
+- Vite build with a type-check gate, embedded into the Go binary with `go:embed`; content-hashed `/assets/` are served as immutable
 - React component architecture backed by TypeScript interfaces
 - Accessible modal behavior using custom `useEscapeKey` and `useFocusTrap` hooks
 - Dark mode implemented with React context, class-based Tailwind toggling, and `localStorage` persistence
 - Image preloading helpers used to reduce visible asset pop-in before animated content is shown
-- Go SPA handler that serves static assets directly and falls back to `index.html` for client-side routing
-- Local Docker Compose flow that mirrors the production request path: Nginx → Go server → static assets
+- Go SPA handler over an `fs.FS` that serves static assets directly and falls back to `index.html` for client-side routing
+- Local Docker Compose flow that runs the exact production artifact
 - Content-Security-Policy and baseline security headers set by Go middleware
-- CI that lints, type-checks and tests both halves, builds the Go server for amd64 and arm64, and smoke-tests the full Nginx → Go → static stack
-- Deployment script that packages artifacts, syncs static files, replaces the Go binary, restarts the service, and verifies `/healthz`
+- CI that lints, type-checks and tests both halves, builds the Go server for amd64 and arm64, shellchecks the deploy scripts, tests the nginx config, and smoke-tests the container
+- Pull-based deploys with build provenance attestations, checksum-verified releases, SQLite backups before each switch, and automatic rollback
+- Hardened systemd sandbox, automatic security updates, and a single idempotent bootstrap script for rebuilding the server
 
 ---
 
@@ -89,28 +88,37 @@ In production, Cloudflare proxies traffic to the origin over HTTPS using a Cloud
 │   └── tsconfig.node.json       # Type-check settings for config files
 ├── server/
 │   ├── cmd/
-│   │   └── api/
-│   │       └── main.go          # Go server entrypoint
+│   │   ├── api/                 # Go server entrypoint
+│   │   └── healthcheck/         # Container health probe (distroless has no curl)
 │   ├── internal/
 │   │   ├── config/              # Environment/config loading
-│   │   └── handlers/            # HTTP handlers and SPA file serving
-│   ├── static/                  # Built frontend assets served by Go
+│   │   ├── handlers/            # HTTP handlers and SPA file serving
+│   │   ├── middleware/          # Logging, security headers, CORS, rate limiting
+│   │   └── web/                 # go:embed of the client build
 │   └── go.mod
-├── nginx/
-│   ├── dev-site.conf            # Local reverse-proxy config for Docker Compose
-│   └── prod-site.conf           # Production reverse-proxy config
+├── deploy/
+│   ├── bootstrap.sh             # Server setup template (built by `make bootstrap`)
+│   ├── user-data.sh             # EC2 first-boot script (installs the SSM agent)
+│   ├── site-deploy              # Download a release from GitHub and activate it
+│   ├── site-activate            # Install, switch, health-check, roll back a release
+│   ├── site.service             # Hardened systemd unit for the Go server
+│   ├── cloudflare-ips*          # Weekly refresh of Cloudflare ranges for nginx
+│   ├── nginx/                   # Site config and Cloudflare origin-pull CA
+│   └── site.env.example         # Production configuration template
 ├── docker/
-│   ├── client.Dockerfile        # Client build image
-│   └── server.Dockerfile        # Go server image for local topology
+│   └── server.Dockerfile        # Builds client and server into one distroless image
+├── docs/
+│   └── deployment.md            # Production setup, cutover, and operations
 ├── scripts/
-│   ├── deploy.sh                # Package upload and restart script
+│   ├── build-bootstrap.sh       # Inlines deploy/ files into dist/bootstrap.sh
 │   └── shutdown-dev.sh
 ├── .github/
 │   ├── workflows/ci.yml         # Lint, test, build, and smoke test on every PR
-│   ├── workflows/deploy.yml     # Manual, approval-gated production deploy
+│   ├── workflows/release.yml    # Publish a signed release after CI passes on main
+│   ├── workflows/uptime.yml     # Probe the live site every 30 minutes
 │   └── dependabot.yml
-├── docker-compose.yml           # Local multi-container environment
-├── Makefile                     # Common build, package, and deploy commands
+├── docker-compose.yml           # Runs the production image locally
+├── Makefile                     # Build, release, bootstrap, and check commands
 └── README.md
 ```
 
@@ -136,7 +144,7 @@ The Go server currently provides:
 
 - `GET /healthz` for health checks
 - `GET /api/hello` as a simple API endpoint
-- static file serving from `STATIC_DIR`
+- static file serving from the embedded client build (or `STATIC_DIR` when set)
 - SPA fallback routing so client-side paths resolve to `index.html`
 
 The server is built with the Go standard library and configures `ReadTimeout`, `WriteTimeout`, and `IdleTimeout` on the HTTP server.
@@ -162,11 +170,12 @@ These behaviors are implemented directly in the React code rather than being del
 
 Production configuration includes the following operational and security-related decisions:
 
-- Cloudflare sits in front of the origin and uses encrypted origin traffic
-- the production Nginx config rejects direct HTTP requests with `return 444`
-- Nginx forwards requests to the Go server running on localhost
-- the Go server defines HTTP timeouts for read, write, and idle connections
-- both the local Docker Compose stack and the production deployment process use health checks
+- Cloudflare connects with Full (strict) TLS and Authenticated Origin Pulls; nginx refuses any client without Cloudflare's certificate and drops unknown hostnames during the TLS handshake
+- the security group allows only HTTPS from Cloudflare's ranges; there is no SSH port, and shell access goes through AWS Systems Manager Session Manager
+- the Go server listens on loopback only and gets the visitor IP from nginx, which trusts `CF-Connecting-IP` only from Cloudflare's ranges
+- the server pulls releases itself, so CI holds no server credentials; releases are checksum-verified, switched atomically, and rolled back automatically if `/healthz` fails
+- the server runs as an unprivileged user inside a systemd sandbox with memory limits
+- the Go server sets a Content-Security-Policy and HTTP read, write, and idle timeouts
 
 ---
 
@@ -186,13 +195,7 @@ Production configuration includes the following operational and security-related
 make dev
 ```
 
-This starts a three-step local environment:
-
-1. **client** builds the React production assets and copies them into a shared volume, then exits
-2. **server** starts the Go application and serves those static assets from `/app/static`
-3. **nginx** proxies requests to the Go server and exposes the site at `http://localhost:8080`
-
-This workflow mirrors the production request topology more closely than running a standalone frontend dev server.
+This builds the production image (client bundle embedded in the Go binary, on a distroless base) and serves it at `http://localhost:8080`.
 
 ---
 
@@ -217,7 +220,11 @@ cd server
 go run ./cmd/api
 ```
 
-By default, the server expects static assets in `./static`. If needed, set environment variables before starting the server.
+The server serves the embedded client build, so run `make build-server` once first, or point it at a client build on disk:
+
+```bash
+STATIC_DIR=../client/build go run ./cmd/api
+```
 
 ---
 
@@ -227,12 +234,13 @@ The server reads configuration from environment variables in `server/internal/co
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `BIND_ADDR` | `127.0.0.1` | Listen address; containers use `0.0.0.0` |
 | `PORT` | `4000` | HTTP listen port |
 | `GO_ENV` | `development` | Environment label used by the server |
-| `STATIC_DIR` | `./static` | Directory used for static file serving |
+| `STATIC_DIR` | empty | Serve a client build from disk instead of the embedded one |
 | `DATABASE_URL` | empty | Reserved for future backend features |
 | `SESSION_SECRET` | empty | Reserved for future backend features |
-| `CORS_ORIGINS` | `*` | Reserved for future backend features |
+| `CORS_ORIGINS` | apex and `www` origins | Allowed CORS origins, comma-separated |
 
 ---
 
@@ -244,59 +252,35 @@ make check
 
 Runs the same checks as CI: Prettier, ESLint, `tsc` and Vitest for the client; `go vet`, `go test -race` and `golangci-lint` for the server (using the Docker image if `golangci-lint` is not installed).
 
-`.github/workflows/ci.yml` runs these on every pull request and push to `main`, builds the Go server for both amd64 and arm64, and then brings up the Docker Compose stack and probes it through Nginx. Dependabot opens weekly grouped updates for npm, Go modules, GitHub Actions, and Docker base images.
+`.github/workflows/ci.yml` runs these on every pull request and push to `main`, builds the Go server for both amd64 and arm64, shellchecks the deploy scripts, verifies the systemd units, tests the nginx config, and then brings up the Docker Compose stack and probes it. Dependabot opens weekly grouped updates for npm, Go modules, GitHub Actions, and Docker base images.
 
 ---
 
-## Build and Packaging
+## Build and Release
 
 ```bash
-make build
+make build                  # client bundle, then server/bin/server with it embedded
+make release                # dist/server-amd64 plus a SHA-256 checksum
+make release GOARCH=arm64   # for a Graviton host or the Pi 5
+make bootstrap              # dist/bootstrap.sh, the self-contained server setup script
 ```
-
-Builds:
-
-- the frontend production bundle into `client/build`
-- the Go binary into `server/bin/server`
-
-```bash
-make package
-```
-
-Packages deployable artifacts into `dist/`:
-
-- `dist/server`
-- `dist/static/*`
 
 ---
 
 ## Deployment
 
-```bash
-export DEPLOY_HOST=your-ec2-host
-make deploy                 # or: make deploy GOARCH=arm64 for a Graviton host
-```
+Every push to `main` that passes CI triggers `.github/workflows/release.yml`, which builds the server for amd64 and arm64, generates checksums and a signed build provenance attestation, and publishes a GitHub Release named `release-<sha7>`.
 
-The same deploy can run from GitHub Actions via the manual **Deploy** workflow. It needs a `production` environment (add required reviewers so every run needs approval) with secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY`, and `DEPLOY_KNOWN_HOSTS`, and optionally a `DEPLOY_USER` variable.
+On the server, from a Session Manager shell, `sudo site-deploy` downloads the latest release, verifies its checksum, and runs `site-activate`, which backs up SQLite databases, switches the `current` symlink, restarts the service, and rolls back if `/healthz` fails. `sudo site-activate <sha>` switches back to any installed release instantly.
 
-The deployment script performs the following steps:
-
-1. validates that packaged artifacts exist
-2. creates the remote target directory if needed
-3. uploads a replacement Go binary as `server.new`
-4. syncs static assets with `rsync --delete`
-5. renames the replacement binary to `server`
-6. restarts the configured service with `systemctl`
-7. verifies the deployment by checking `http://localhost:4000/healthz`
-
-Production deployment in this repository is based on a compiled Go binary and copied static assets. Docker Compose is used for local development topology, not for the production runtime shown here.
+Setup, cutover, and day-to-day operations are in [docs/deployment.md](docs/deployment.md).
 
 ---
 
 ## Design Decisions
 
 **Why Vite?**  
-The project originally used a hand-written Webpack config. Vite replaces three config files and a dozen loaders with one short `vite.config.ts`, gives near-instant dev server startup and HMR, and is the build tool the React ecosystem has standardized on. Output still lands in `client/build`, so packaging and deployment did not change.
+The project originally used a hand-written Webpack config. Vite replaces three config files and a dozen loaders with one short `vite.config.ts`, gives near-instant dev server startup and HMR, and is the build tool the React ecosystem has standardized on. Output lands in `client/build`, which `make build-server` embeds into the Go binary.
 
 **Why Tailwind CSS?**  
 Tailwind keeps styling close to the component markup. Version 4 is configured in CSS (`index.css`) and plugs into Vite directly, with class-based dark mode via `@custom-variant`.
@@ -311,7 +295,16 @@ The profile section and project list rely on image assets as part of the initial
 The current backend needs are modest: serve static files, support a small API surface, and run as a simple deployable service. Go fits that shape well with a compiled binary and a small standard-library HTTP stack.
 
 **Why Docker Compose for local development?**  
-The Compose environment mirrors the production-style flow more closely than a purely frontend development server. Requests enter through Nginx and terminate at the Go server that serves the static bundle.
+Compose builds and runs the same single-binary artifact that production runs, so the smoke test in CI exercises exactly what ships.
+
+**Why pull-based deploys?**  
+The server downloads releases instead of CI pushing to it, so GitHub needs no SSH key or network path to the server, and no inbound port has to be open for deploys. Every release is a checksummed, attested artifact that can be redeployed or rolled back by name.
+
+**Why Debian?**  
+A small, quiet base with systemd and apt, matching the development machines and the Raspberry Pi used as a test target. The same bootstrap script provisions any of them.
+
+**Why embed the client in the Go binary?**  
+A release is one file with one checksum. Deploys and rollbacks become a symlink switch, and there is no window where new HTML points at assets that have not been copied yet.
 
 ---
 
