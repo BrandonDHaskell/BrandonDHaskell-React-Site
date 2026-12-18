@@ -1,6 +1,6 @@
 # BrandonDHaskell.com: Personal Portfolio Site
 
-A personal portfolio website built from scratch with a React + TypeScript frontend and a Go backend. The site is a single-page application embedded in one Go binary, served from an AWS Lightsail instance that is reachable only through a Cloudflare Tunnel.
+A personal portfolio website built from scratch with a React + TypeScript frontend and a Go backend. The site is a single-page application embedded in one Go binary, served by nginx on an AWS EC2 instance running Debian 13, behind Cloudflare.
 
 **Live site:** [https://brandondhaskell.com](https://brandondhaskell.com)
 
@@ -13,7 +13,7 @@ This repository is both a portfolio site and a working deployment project. It is
 - a React + TypeScript frontend built with Vite, with strict type checking, linting and tests
 - a Go server that serves static assets and provides SPA fallback routing
 - a local Docker Compose environment that runs the same single-binary artifact as production
-- continuous deployment: every push to `main` that passes CI is built, shipped through a Cloudflare Tunnel, health-checked, and rolled back automatically if unhealthy
+- a release pipeline: every push to `main` that passes CI becomes a signed GitHub Release that the server pulls, health-checks, and rolls back automatically if unhealthy
 
 ---
 
@@ -21,11 +21,11 @@ This repository is both a portfolio site and a working deployment project. It is
 
 ```text
                   ┌────────────┐
-  visitor ──────▶ │ Cloudflare │  (public TLS, CDN, edge cache)
-                  └─────▲──────┘
-                        │ outbound tunnel (no inbound ports open)
-                  ┌─────┴──────┐
-                  │ cloudflared│  (Lightsail, IPv6-only, $3.50/month)
+  visitor ──────▶ │ Cloudflare │  (public TLS, CDN, Always Use HTTPS)
+                  └─────┬──────┘
+                        │ HTTPS, Full (strict) + Authenticated Origin Pulls
+                  ┌─────▼──────┐
+                  │   nginx    │  (EC2 t2.micro, Debian 13, :443)
                   └─────┬──────┘
                         │ 127.0.0.1:4000
                   ┌─────▼──────┐
@@ -33,7 +33,7 @@ This repository is both a portfolio site and a working deployment project. It is
                   └────────────┘
 ```
 
-Cloudflare terminates TLS and forwards requests down a tunnel that `cloudflared` opens from the instance, so the server needs no public IPv4 address, no open ports, no nginx and no origin certificate. The Go server serves the embedded React build and falls back to `index.html` for client-side routes. See [docs/deployment.md](docs/deployment.md) for the full setup.
+Cloudflare connects to nginx with a Cloudflare Origin Certificate and presents its own client certificate, which nginx requires, so requests sent straight to the server are refused. nginx passes the verified visitor IP to the Go server, which serves the embedded React build and falls back to `index.html` for client-side routes. See [docs/deployment.md](docs/deployment.md) for the full setup.
 
 ---
 
@@ -45,9 +45,9 @@ Cloudflare terminates TLS and forwards requests down a tunnel that `cloudflared`
 | Backend | Go, `net/http` |
 | Build Tooling | Vite, @tailwindcss/vite, ESLint, Prettier, Vitest |
 | Local Dev Topology | Docker, Docker Compose |
-| Production Infrastructure | AWS Lightsail (Debian, IPv6-only), Cloudflare Tunnel and Access, systemd |
-| CI/CD | GitHub Actions (lint, test, build, smoke test, continuous deploy, uptime check), Dependabot |
-| Deployment | Versioned releases, atomic symlink switch, health check with automatic rollback |
+| Production Infrastructure | AWS EC2 (Debian 13), nginx, Cloudflare, systemd, Systems Manager Session Manager |
+| CI/CD | GitHub Actions (lint, test, build, smoke test, signed releases, uptime check), Dependabot |
+| Deployment | Pull-based releases, checksum verification, atomic symlink switch, automatic rollback |
 
 ---
 
@@ -61,8 +61,8 @@ Cloudflare terminates TLS and forwards requests down a tunnel that `cloudflared`
 - Go SPA handler over an `fs.FS` that serves static assets directly and falls back to `index.html` for client-side routing
 - Local Docker Compose flow that runs the exact production artifact
 - Content-Security-Policy and baseline security headers set by Go middleware
-- CI that lints, type-checks and tests both halves, builds the Go server for amd64 and arm64, shellchecks the deploy scripts, and smoke-tests the container
-- Continuous deployment through Cloudflare Access with no open inbound ports, checksum-verified releases, SQLite backups before each switch, and automatic rollback
+- CI that lints, type-checks and tests both halves, builds the Go server for amd64 and arm64, shellchecks the deploy scripts, tests the nginx config, and smoke-tests the container
+- Pull-based deploys with build provenance attestations, checksum-verified releases, SQLite backups before each switch, and automatic rollback
 - Hardened systemd sandbox, automatic security updates, and a single idempotent bootstrap script for rebuilding the server
 
 ---
@@ -98,9 +98,12 @@ Cloudflare terminates TLS and forwards requests down a tunnel that `cloudflared`
 │   └── go.mod
 ├── deploy/
 │   ├── bootstrap.sh             # Server setup template (built by `make bootstrap`)
+│   ├── user-data.sh             # EC2 first-boot script (installs the SSM agent)
+│   ├── site-deploy              # Download a release from GitHub and activate it
 │   ├── site-activate            # Install, switch, health-check, roll back a release
 │   ├── site.service             # Hardened systemd unit for the Go server
-│   ├── cloudflared.service      # Cloudflare Tunnel connector unit
+│   ├── cloudflare-ips*          # Weekly refresh of Cloudflare ranges for nginx
+│   ├── nginx/                   # Site config and Cloudflare origin-pull CA
 │   └── site.env.example         # Production configuration template
 ├── docker/
 │   └── server.Dockerfile        # Builds client and server into one distroless image
@@ -111,7 +114,7 @@ Cloudflare terminates TLS and forwards requests down a tunnel that `cloudflared`
 │   └── shutdown-dev.sh
 ├── .github/
 │   ├── workflows/ci.yml         # Lint, test, build, and smoke test on every PR
-│   ├── workflows/deploy.yml     # Deploy main after CI passes; manual rollback
+│   ├── workflows/release.yml    # Publish a signed release after CI passes on main
 │   ├── workflows/uptime.yml     # Probe the live site every 30 minutes
 │   └── dependabot.yml
 ├── docker-compose.yml           # Runs the production image locally
@@ -167,10 +170,10 @@ These behaviors are implemented directly in the React code rather than being del
 
 Production configuration includes the following operational and security-related decisions:
 
-- the instance has no public IPv4 address and no open inbound ports; all traffic arrives through an outbound Cloudflare Tunnel
-- the Go server listens on loopback only, so `CF-Connecting-IP` can be trusted for per-visitor rate limiting
-- deploys authenticate with a Cloudflare Access service token plus an SSH key whose user may run a single root command
-- releases are checksum-verified, switched atomically, and rolled back automatically if `/healthz` fails
+- Cloudflare connects with Full (strict) TLS and Authenticated Origin Pulls; nginx refuses any client without Cloudflare's certificate and drops unknown hostnames during the TLS handshake
+- the security group allows only HTTPS from Cloudflare's ranges; there is no SSH port, and shell access goes through AWS Systems Manager Session Manager
+- the Go server listens on loopback only and gets the visitor IP from nginx, which trusts `CF-Connecting-IP` only from Cloudflare's ranges
+- the server pulls releases itself, so CI holds no server credentials; releases are checksum-verified, switched atomically, and rolled back automatically if `/healthz` fails
 - the server runs as an unprivileged user inside a systemd sandbox with memory limits
 - the Go server sets a Content-Security-Policy and HTTP read, write, and idle timeouts
 
@@ -249,7 +252,7 @@ make check
 
 Runs the same checks as CI: Prettier, ESLint, `tsc` and Vitest for the client; `go vet`, `go test -race` and `golangci-lint` for the server (using the Docker image if `golangci-lint` is not installed).
 
-`.github/workflows/ci.yml` runs these on every pull request and push to `main`, builds the Go server for both amd64 and arm64, shellchecks the deploy scripts, verifies the systemd units, and then brings up the Docker Compose stack and probes it. Dependabot opens weekly grouped updates for npm, Go modules, GitHub Actions, and Docker base images.
+`.github/workflows/ci.yml` runs these on every pull request and push to `main`, builds the Go server for both amd64 and arm64, shellchecks the deploy scripts, verifies the systemd units, tests the nginx config, and then brings up the Docker Compose stack and probes it. Dependabot opens weekly grouped updates for npm, Go modules, GitHub Actions, and Docker base images.
 
 ---
 
@@ -266,14 +269,11 @@ make bootstrap              # dist/bootstrap.sh, the self-contained server setup
 
 ## Deployment
 
-Every push to `main` that passes CI triggers `.github/workflows/deploy.yml`, which:
+Every push to `main` that passes CI triggers `.github/workflows/release.yml`, which builds the server for amd64 and arm64, generates checksums and a signed build provenance attestation, and publishes a GitHub Release named `release-<sha7>`.
 
-1. builds the release binary for the commit
-2. uploads it over SSH through Cloudflare Access to `/opt/site/incoming/<sha>/`
-3. runs `site-activate <sha>`, which verifies the checksum, backs up SQLite databases, switches the `current` symlink, restarts the service, and rolls back if `/healthz` fails
-4. purges the Cloudflare cache and checks the live site
+On the server, from a Session Manager shell, `sudo site-deploy` downloads the latest release, verifies its checksum, and runs `site-activate`, which backs up SQLite databases, switches the `current` symlink, restarts the service, and rolls back if `/healthz` fails. `sudo site-activate <sha>` switches back to any installed release instantly.
 
-Rolling back is a manual run of the same workflow with an older commit SHA. Setup, cutover from EC2, and day-to-day operations are in [docs/deployment.md](docs/deployment.md).
+Setup, cutover, and day-to-day operations are in [docs/deployment.md](docs/deployment.md).
 
 ---
 
@@ -297,8 +297,11 @@ The current backend needs are modest: serve static files, support a small API su
 **Why Docker Compose for local development?**  
 Compose builds and runs the same single-binary artifact that production runs, so the smoke test in CI exercises exactly what ships.
 
-**Why a Cloudflare Tunnel on an IPv6-only instance?**  
-AWS bills every public IPv4 address, which on a small instance costs as much as the instance itself. Cloudflare already terminates TLS, and a tunnel lets the origin connect outward to it, so the IPv4 address, inbound ports, nginx, and origin certificate all become unnecessary. The whole server costs $3.50/month.
+**Why pull-based deploys?**  
+The server downloads releases instead of CI pushing to it, so GitHub needs no SSH key or network path to the server, and no inbound port has to be open for deploys. Every release is a checksummed, attested artifact that can be redeployed or rolled back by name.
+
+**Why Debian?**  
+A small, quiet base with systemd and apt, matching the development machines and the Raspberry Pi used as a test target. The same bootstrap script provisions any of them.
 
 **Why embed the client in the Go binary?**  
 A release is one file with one checksum. Deploys and rollbacks become a symlink switch, and there is no window where new HTML points at assets that have not been copied yet.

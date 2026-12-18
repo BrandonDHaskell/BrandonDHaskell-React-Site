@@ -1,27 +1,34 @@
 # Deployment
 
-Production is one Go binary (the client build is embedded in it) on a
-Lightsail IPv6-only instance, reached only through a Cloudflare Tunnel. It
-costs $3.50/month: the instance has no public IPv4 address and no open
-inbound ports, so there is no Elastic IP, nginx, origin certificate or
-firewall allowlist to pay for or maintain.
+Production is one Go binary (the client build is embedded in it) behind
+nginx on an EC2 t2.micro running Debian 13, with Cloudflare in front. All
+server configuration lives in [`deploy/`](../deploy) and is applied by one
+idempotent script, so the server can be rebuilt from scratch at any time.
 
 ```text
-visitor ──HTTPS──▶ Cloudflare edge ◀──outbound tunnel── cloudflared ──▶ Go server
-                         ▲                              (on the instance)  127.0.0.1:4000
-GitHub Actions ──SSH via Access + service token──┘
+visitor ──HTTPS──▶ Cloudflare ──HTTPS + client cert──▶ nginx :443 ──▶ Go server 127.0.0.1:4000
+                   (public TLS)  (Full strict, AOP)    (EC2, Elastic IP)
+
+GitHub Actions ──▶ GitHub Release ◀──pull── `sudo site-deploy` (run from Session Manager)
 ```
 
-- **Web traffic:** Cloudflare terminates TLS and sends requests down the
-  tunnel to `127.0.0.1:4000`. Nothing else can reach the server, which is
-  why it trusts the `CF-Connecting-IP` header for rate limiting.
-- **Deploys:** GitHub Actions connects over SSH through the same tunnel,
-  authenticated by a Cloudflare Access service token and then an SSH key.
-  The deploy user can upload files and run exactly one root command,
-  `site-activate`.
-- **Releases:** each commit becomes `/opt/site/releases/<sha>/server`, and
-  the `/opt/site/current` symlink picks the live one. Switching is atomic,
-  and a release that fails its health check is rolled back automatically.
+- **Traffic:** Cloudflare connects with Full (strict) TLS and Authenticated
+  Origin Pulls (AOP). nginx presents a Cloudflare Origin Certificate and
+  accepts only connections that present Cloudflare's client certificate, so
+  requests sent straight to the Elastic IP are refused. nginx takes the
+  visitor address from `CF-Connecting-IP` only for Cloudflare's IP ranges
+  and passes it to Go for rate limiting.
+- **Releases:** every push to `main` that passes CI is published as a GitHub
+  Release `release-<sha7>` holding the server binary for amd64 and arm64,
+  SHA-256 checksums, and a signed build provenance attestation.
+- **Deploys:** you run `sudo site-deploy` on the server from a Session
+  Manager shell. It downloads a release, verifies its checksum, and calls
+  `site-activate`, which backs up SQLite databases, switches the
+  `/opt/site/current` symlink atomically, restarts the service, and rolls
+  back by itself if `/healthz` fails. GitHub never connects to the server
+  and holds no server credentials.
+- **Access:** AWS Systems Manager Session Manager in the AWS console. Port 22
+  stays closed; sessions need only the instance's IAM role.
 
 ## Layout on the server
 
@@ -29,177 +36,135 @@ GitHub Actions ──SSH via Access + service token──┘
 |---|---|---|
 | `/opt/site/releases/<sha>/server` | root | Installed releases (newest 5 kept) |
 | `/opt/site/current` | root | Symlink to the live release |
-| `/opt/site/incoming/` | deploy | Upload area, emptied by `site-activate` |
 | `/etc/site/site.env` | root:site 0640 | Server configuration and future secrets |
+| `/etc/site/deploy.conf` | root | `SITE_REPO`, the repo that publishes releases |
 | `/var/lib/site/` | site | Working directory and SQLite databases |
 | `/var/lib/site-backups/` | root 0700 | Pre-deploy SQLite backups (newest 5 per database) |
-| `/etc/cloudflared/tunnel.env` | root 0600 | Tunnel token |
-| `/usr/local/sbin/site-activate` | root | Install, switch, health check, roll back |
+| `/etc/ssl/site/` | root 0750 | Origin certificate and key, Cloudflare's AOP CA |
+| `/etc/nginx/sites-available/site.conf` | root | The only enabled nginx site |
+| `/etc/nginx/cloudflare-ips.conf` | root | Cloudflare ranges for `real_ip`, refreshed weekly |
+| `/usr/local/sbin/site-deploy`, `site-activate`, `cloudflare-ips` | root | Release and maintenance scripts |
 
-The files behind these live in [`deploy/`](../deploy). `make bootstrap`
-inlines them into one script, `dist/bootstrap.sh`.
+`make bootstrap` inlines everything in `deploy/` into one script,
+`dist/bootstrap.sh`, which every release also publishes.
 
-## One-time setup
+## Building a fresh server
 
-### 1. Cloudflare
+### 1. AWS
 
-1. **Tunnel.** Zero Trust → Networks → Tunnels → Create a tunnel →
-   Cloudflared. Name it `site` and copy the token from the install command
-   (the long string after `--token`). Skip the connector install; bootstrap
-   does it.
-2. **Public hostnames** on that tunnel:
-   - `new.brandondhaskell.com` → HTTP → `localhost:4000` (for testing before cutover)
-   - `ssh.brandondhaskell.com` → SSH → `localhost:22`
-3. **Service token.** Zero Trust → Access → Service credentials → Create
-   service token, named `github-deploy`. Copy the Client ID and Client Secret
-   (the secret is shown once).
-4. **Access application.** Zero Trust → Access → Applications → Add →
-   Self-hosted, domain `ssh.brandondhaskell.com`, with two policies:
-   - Action **Service Auth**, include the `github-deploy` service token
-   - Action **Allow**, include your email address, for your own
-     `cloudflared access ssh` sessions
-5. **API token** for cache purges. My Profile → API Tokens → Create Token →
-   Custom: permission Zone / Cache Purge / Purge, zone resources limited to
-   `brandondhaskell.com`. Also note the zone ID from the zone's Overview page.
-6. Optional: a Cache Rule that makes HTML eligible for the edge cache
-   (hostname is the apex or `www`, path does not start with `/api/` and is
-   not `/healthz`; Edge TTL "ignore cache-control header", a day). The deploy
-   purges the cache, so visitors still see new releases at once, and the
-   origin then serves almost nothing.
+1. **IAM role.** IAM → Roles → Create role → AWS service, EC2 → attach the
+   `AmazonSSMManagedInstanceCore` policy. Name it, for example, `site-ec2`.
+2. **Security group** `site-web`:
+   - Inbound: HTTPS (443) from Cloudflare's IPv4 ranges
+     ([list](https://www.cloudflare.com/ips-v4)), one rule per range. AOP
+     already refuses non-Cloudflare clients; this keeps them from reaching
+     nginx at all.
+   - No rules for 22 or 80.
+   - Outbound: leave the default (all), needed for apt, GitHub Releases and
+     Session Manager.
+3. **Launch the instance:** t2.micro, AMI **Debian 13 (trixie) amd64**
+   published by Debian (owner account `136693071363`), 8 GB gp3, the
+   `site-web` security group, the `site-ec2` IAM role (Advanced details →
+   IAM instance profile), no key pair. Under Advanced details → User data,
+   paste [`deploy/user-data.sh`](../deploy/user-data.sh). Debian's image has
+   no Session Manager agent, and this installs it at first boot.
+4. **First shell.** After a minute or two the instance shows as Online in
+   Systems Manager → Fleet Manager. Connect → Session Manager opens a shell.
+   Port 22 is never opened.
 
-### 2. Lightsail instance
+### 2. Cloudflare origin certificate
 
-1. Create instance → Linux/Unix → OS Only → **Debian**, newest version
-   offered for IPv6-only plans (the docs list Debian 12; choose 13 if the
-   console offers it) → Networking: **IPv6-only** → the $3.50 plan. Use or
-   create an SSH key pair for the `admin` user.
-2. Create a deploy key on your machine. It is only ever used by GitHub:
+1. SSL/TLS → Origin Server → Create Certificate (RSA or ECDSA, hostnames
+   `brandondhaskell.com` and `*.brandondhaskell.com`, 15 years).
+2. On the server, create both files by pasting each one, then Ctrl-D:
 
    ```bash
-   ssh-keygen -t ed25519 -N '' -C github-deploy -f ~/.ssh/site-deploy
+   sudo install -d -m 0750 /etc/ssl/site
+   sudo install -m 0644 /dev/stdin /etc/ssl/site/origin.pem
+   sudo install -m 0600 /dev/stdin /etc/ssl/site/origin.key
    ```
 
-3. Build and copy the bootstrap script, then run it with a terminal so it
-   can prompt for the tunnel token:
+   The key never goes into the repo or a chat. If you keep the current
+   server's certificate instead, copy the same two files across.
 
-   ```bash
-   make bootstrap
-   scp -6 dist/bootstrap.sh admin@[INSTANCE_IPV6]:
-   ssh -6 -t admin@INSTANCE_IPV6 "sudo DEPLOY_PUBKEY='$(cat ~/.ssh/site-deploy.pub)' bash bootstrap.sh"
-   ```
+### 3. Bootstrap
 
-   This needs IPv6 on your network. Without it, try Lightsail's browser SSH
-   (AWS has announced support for IPv6-only instances, though one docs page
-   still says otherwise) and paste the script into a file there. As a last
-   resort, paste `export DEPLOY_PUBKEY='...'`, `export TUNNEL_TOKEN='...'`
-   and the script into the instance's launch script field at creation, then
-   **refresh the tunnel token** in the dashboard once you are in, because
-   launch scripts are stored as instance user data.
+Each release also carries `bootstrap.sh` (built by `make bootstrap`). In the
+Session Manager shell:
 
-### 3. After bootstrap
+```bash
+cd /tmp
+base=https://github.com/BrandonDHaskell/BrandonDHaskell-React-Site/releases/latest/download
+curl -fsSLO "$base/bootstrap.sh" && curl -fsSLO "$base/bootstrap.sh.sha256"
+sha256sum -c bootstrap.sh.sha256 && sudo bash bootstrap.sh
+```
 
-1. The tunnel shows **Healthy** in the dashboard.
-2. Set up your own SSH through the tunnel by adding this to `~/.ssh/config`
-   (the first connection opens a browser for the Access login):
+It installs nginx and sqlite3 (and the Session Manager agent, if user data did not), turns on
+unattended upgrades, adds swap, caps the journal, creates the `site` user and
+directories, installs the systemd units and scripts, and enables the nginx
+site once the certificate is in place. Re-running it is safe.
 
-   ```text
-   Host site
-     HostName ssh.brandondhaskell.com
-     User admin
-     ProxyCommand cloudflared access ssh --hostname %h
-   ```
+### 4. After bootstrap
 
-3. Once `ssh site` works, open the instance's Networking tab in Lightsail and
-   **delete every IPv6 firewall rule** (the defaults allow 22 and 80). The
-   tunnel connects outbound, so nothing inbound is needed.
-4. Record the host key for CI:
+1. Review `/etc/site/site.env` and move over any settings from the old
+   server's dotenv file. It is created once from
+   [`deploy/site.env.example`](../deploy/site.env.example) and never
+   overwritten.
+2. Deploy: `sudo site-deploy`. It prints `release <sha> is live`.
+3. Check locally: `curl -s localhost:4000/healthz`.
 
-   ```bash
-   echo "ssh.brandondhaskell.com $(ssh site cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f1,2)"
-   ```
+### 5. Cloudflare settings
 
-### 4. GitHub
+- SSL/TLS → Overview: **Full (strict)**.
+- SSL/TLS → Origin Server: **Authenticated Origin Pulls** on. Turn it on
+  before the cutover: the new nginx refuses Cloudflare without it, and an
+  origin that does not ask for a client certificate (the old server) simply
+  ignores it.
+- SSL/TLS → Edge Certificates: **Always Use HTTPS** on.
 
-In Settings → Environments → **production**:
+## Cutover from the current instance
 
-- **Deployment branches:** Selected branches, `main` only.
-- **Required reviewers:** remove them for fully automatic deploys, or keep
-  them to approve each one.
-- **Secrets:**
-
-  | Name | Value |
-  |---|---|
-  | `DEPLOY_SSH_KEY` | Contents of `~/.ssh/site-deploy` (the private key) |
-  | `DEPLOY_KNOWN_HOSTS` | The line printed in step 3.4 |
-  | `CF_ACCESS_CLIENT_ID` | Service token Client ID |
-  | `CF_ACCESS_CLIENT_SECRET` | Service token Client Secret |
-  | `CF_API_TOKEN` | Cache purge API token |
-
-- **Variables:**
-
-  | Name | Value |
-  |---|---|
-  | `DEPLOY_SSH_HOSTNAME` | `ssh.brandondhaskell.com` |
-  | `CF_ZONE_ID` | Zone ID from the Cloudflare Overview page |
-  | `DEPLOY_GOARCH` | Optional, defaults to `amd64` (`arm64` for a Graviton or Pi host) |
-
-- Delete the old `DEPLOY_HOST` secret and `DEPLOY_USER` variable.
-
-Then delete `~/.ssh/site-deploy` from your machine if you like; a lost key
-is replaced by generating a new one and re-running bootstrap with it.
-
-## Cutover from EC2
-
-1. Run **Deploy** by hand (Actions → Deploy → Run workflow, ref `main`) and
-   check `https://new.brandondhaskell.com`. The workflow's final check hits
-   the apex, which still points at EC2 at this point, so that step only
-   proves the old server is up.
-2. In Cloudflare DNS, replace the apex and `www` A records with proxied
-   CNAMEs to `<TUNNEL_ID>.cfargotunnel.com` (or delete them and add the two
-   hostnames to the tunnel, which creates the records). Write down the old
-   Elastic IP first: restoring the A records is the rollback.
-3. Watch for a few days (the Uptime workflow, `journalctl -u site`).
-4. Decommission EC2. Each step stops a charge:
-   - Terminate the instance.
-   - **Release the Elastic IP.** An unattached Elastic IP is still billed.
-   - Delete leftover EBS volumes and snapshots.
-   - Remove the `new.brandondhaskell.com` hostname.
+1. Build the new server and deploy to it. On the server,
+   `curl -s localhost:4000/healthz` and `sudo nginx -t` should both pass.
+2. Turn on Authenticated Origin Pulls and confirm the current site still loads.
+3. EC2 → Elastic IPs → select the site's address → **Associate** it with the
+   new instance (allow reassociation). Traffic moves within seconds and DNS
+   does not change. **Rollback:** associate it back with the old instance.
+4. Check the site, then watch it for a few days (Uptime workflow,
+   `journalctl -u site`).
+5. Terminate the old instance and delete its EBS volume and any snapshots.
+   The Elastic IP stays with the new instance.
 
 ## Day to day
 
-- **Deploy:** merge to `main`. CI runs, then Deploy ships the commit if CI passed.
-- **Roll back:** Actions → Deploy → Run workflow with an older commit SHA.
-  That release is rebuilt and activated. On the server,
-  `sudo site-activate <sha>` reuses an installed release instantly, and
-  `sudo site-activate --list` shows what is installed.
-- **Logs:** `journalctl -u site -f`, `journalctl -u cloudflared`.
+- **Deploy:** merge to `main`. When CI passes, a release appears under the
+  repo's Releases. Then, in a Session Manager shell: `sudo site-deploy`.
+- **Roll back:** `sudo site-activate --list` shows installed releases;
+  `sudo site-activate <sha>` switches instantly. For an older release that
+  is no longer installed: `sudo site-deploy release-<sha7>`.
+- **Verify a release's provenance** (optional, from your machine):
+  `gh attestation verify server-amd64 --repo BrandonDHaskell/BrandonDHaskell-React-Site`.
+- **Logs:** `journalctl -u site -f`, `journalctl -u nginx`,
+  `/var/log/nginx/access.log`.
 - **Configuration and secrets:** edit `/etc/site/site.env`, then
-  `sudo systemctl restart site`. Never commit real values; the template is
-  [`deploy/site.env.example`](../deploy/site.env.example).
-- **Updating units or `site-activate`:** change the files in `deploy/`,
-  `make bootstrap`, copy `dist/bootstrap.sh` up and re-run it. It only
-  rewrites files that changed and keeps `site.env` and the tunnel token.
-- **OS updates:** unattended-upgrades applies Debian security updates and
-  new cloudflared releases daily, and reboots at 09:30 UTC when a kernel
-  update needs it.
+  `sudo systemctl restart site`. Real values never go in the repo.
+- **Changing server config:** edit the files in `deploy/` and merge. Once
+  the release is published, fetch and run its `bootstrap.sh` as in step 3.
+  It only rewrites files that changed.
+- **Updates:** unattended-upgrades applies Debian security updates daily and
+  reboots at 09:30 UTC when a kernel update requires it. The site and nginx
+  start on boot.
 - **Monitoring:** the Uptime workflow probes the site every 30 minutes and
   GitHub emails on failure. GitHub pauses scheduled workflows after 60 days
   without repository activity.
+- **Cloudflare IP ranges:** `cloudflare-ips.timer` refreshes nginx's list
+  weekly and keeps the old one if a download looks wrong. The security
+  group's 443 rules are manual; Cloudflare rarely changes its ranges, and
+  AOP still protects the origin if they drift.
 
-## Emergency access
+## Testing on the Pi 5
 
-If the tunnel is down, SSH through it is down too. In order of preference:
-
-1. Lightsail browser SSH, if it works for IPv6-only instances in your region.
-2. Temporarily add an IPv6 firewall rule for port 22 limited to your own
-   IPv6 address, connect as `admin`, and delete the rule afterwards.
-3. Rebuild: the server holds no state except SQLite databases and
-   `site.env`, so a new instance plus bootstrap plus a deploy restores it.
-   Once the site stores data that matters, copy backups off the instance
-   (Cloudflare R2 or S3) so a rebuild does not lose them.
-
-## Testing the setup on the Pi 5
-
-`dist/bootstrap.sh` works on any Debian 12 or 13 host, including the Pi 5
-(arm64). Use a separate tunnel and hostnames, and set `DEPLOY_GOARCH=arm64`
-in a second GitHub environment if you want CI to deploy there.
+`dist/bootstrap.sh` also runs on Debian on the Pi 5 (arm64). It skips the
+Session Manager agent off EC2, and `site-deploy` picks the arm64 binary
+automatically. Use a separate origin certificate or test with
+`ssl_verify_client optional`.

@@ -1,0 +1,99 @@
+name: Release
+
+# Publishes every push to main that passes CI as a GitHub Release named
+# release-<sha7>, with the server binary for amd64 and arm64, the server
+# bootstrap script, checksums and a signed build provenance attestation. The server pulls a release with
+# `sudo site-deploy` (see docs/deployment.md); nothing here connects to it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA, tag or branch to release (not marked latest)
+        required: true
+        default: main
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  KEEP_RELEASES: 10
+
+jobs:
+  release:
+    # workflow_run also fires for failed CI runs and for CI on pull requests
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+
+      - name: Resolve release name
+        id: release
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=release-${sha:0:7}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: client/.nvmrc
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.mod
+
+      - name: Build binaries
+        run: |
+          (cd client && npm ci)
+          make release GOARCH=amd64
+          make release GOARCH=arm64
+          make bootstrap
+          (cd dist && sha256sum bootstrap.sh > bootstrap.sh.sha256)
+          cat dist/server-*.sha256 dist/bootstrap.sh.sha256 > dist/checksums.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+          LATEST: ${{ github.event_name == 'workflow_run' }}
+        run: |
+          notes="Commit $SHA. Deploy on the server with: sudo site-deploy $TAG"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/server-* dist/bootstrap.sh* --clobber
+          else
+            gh release create "$TAG" dist/server-* dist/bootstrap.sh* --target "$SHA" \
+              --title "$TAG" --notes "$notes" --latest="$LATEST"
+          fi
+
+      - name: Prune old releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '(env.KEEP_RELEASES | tonumber) as $keep | [.[] | select(.tagName | startswith("release-"))] | sort_by(.createdAt) | reverse | .[$keep:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --cleanup-tag --yes
+            done
