@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # site-activate: switch the site to a release and roll back if it is unhealthy.
 #
-# Installed by bootstrap.sh to /usr/local/sbin/site-activate. The deploy user
-# may run exactly this command as root (see /etc/sudoers.d/site-deploy), so
-# every argument is validated before use.
+# Installed by bootstrap.sh to /usr/local/sbin/site-activate. Usually run by
+# site-deploy; run it directly to switch between installed releases.
 #
-#   site-activate <sha>     Activate a release. Installs it first if the deploy
-#                           workflow uploaded it to /opt/site/incoming/<sha>/;
-#                           otherwise reuses /opt/site/releases/<sha>/.
+#   site-activate <sha>     Activate a release. Installs it first if site-deploy
+#                           staged it in /opt/site/incoming/<sha>/; otherwise
+#                           reuses /opt/site/releases/<sha>/.
 #   site-activate --list    Show installed releases, newest first.
 set -euo pipefail
 
@@ -81,8 +80,8 @@ install_release() {
 	local sha=$1 src="$INCOMING/$1"
 	[[ -e $src ]] || return 0
 
-	# The deploy user owns incoming/, so refuse symlinks that could point this
-	# root process at files outside it
+	# Refuse symlinks so a staged release can never point this root process
+	# at files outside incoming/
 	[[ -d $src && ! -L $src && -f $src/server && ! -L $src/server && -f $src/server.sha256 && ! -L $src/server.sha256 ]] ||
 		die "upload for $sha is incomplete or not regular files"
 
@@ -91,7 +90,6 @@ install_release() {
 	read -r actual _ < <(sha256sum <"$src/server")
 	[[ $expected == "$actual" ]] || die "checksum mismatch for $sha"
 	install -d -m 0755 "$RELEASES/$sha"
-	# Root owns the installed binary, so the deploy user cannot alter it later
 	install -m 0755 -o root -g root "$src/server" "$RELEASES/$sha/server"
 	rm -rf -- "$src"
 	log "installed release $sha"

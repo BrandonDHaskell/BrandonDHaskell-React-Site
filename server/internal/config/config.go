@@ -10,8 +10,8 @@ import (
 
 // Config is the server's runtime configuration.
 type Config struct {
-	// BindAddr defaults to loopback: in production only cloudflared on the
-	// same host may reach the server. Containers set it to 0.0.0.0.
+	// BindAddr defaults to loopback: in production only nginx on the same
+	// host may reach the server. Containers set it to 0.0.0.0.
 	BindAddr string
 	Port     string
 	Env      string

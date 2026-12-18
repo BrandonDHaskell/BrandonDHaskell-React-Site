@@ -1,0 +1,9 @@
+# Installed by bootstrap.sh to /etc/systemd/system/cloudflare-ips.service
+[Unit]
+Description=Refresh Cloudflare IP ranges for nginx real_ip
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cloudflare-ips

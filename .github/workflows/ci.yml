@@ -69,15 +69,32 @@ jobs:
         run: make bootstrap
       # shellcheck ships on GitHub's Ubuntu runners
       - name: Shellcheck
-        run: shellcheck deploy/site-activate dist/bootstrap.sh scripts/*.sh
+        run: shellcheck deploy/site-activate deploy/site-deploy deploy/cloudflare-ips dist/bootstrap.sh scripts/*.sh
       - name: Verify systemd units
         # The runner lacks the binaries and warns about its own units; any
-        # other finding about our two units fails the job
+        # other finding about ours fails the job
         run: |
-          out=$(systemd-analyze verify deploy/site.service deploy/cloudflared.service 2>&1 || true)
+          units="deploy/site.service deploy/cloudflare-ips.service deploy/cloudflare-ips.timer"
+          out=$(systemd-analyze verify $units 2>&1 || true)
           echo "$out"
-          ! echo "$out" | grep -E '(^|/)(site|cloudflared)\.service' |
+          ! echo "$out" | grep -E '(^|/)(site|cloudflare-ips)\.(service|timer)' |
             grep -v 'is not executable: No such file or directory' | grep -q .
+      - name: Test nginx config
+        # Debian 13 ships nginx 1.26; throwaway certificates stand in for the
+        # origin certificate and Cloudflare's IP list
+        run: |
+          set -euo pipefail
+          mkdir -p nginx-test/ssl nginx-test/sites
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test \
+            -keyout nginx-test/ssl/origin.key -out nginx-test/ssl/origin.pem 2> /dev/null
+          cp deploy/nginx/cloudflare-origin-pull-ca.pem nginx-test/ssl/
+          echo 'set_real_ip_from 173.245.48.0/20;' > nginx-test/cloudflare-ips.conf
+          cp deploy/nginx/site.conf nginx-test/sites/
+          docker run --rm \
+            -v "$PWD/nginx-test/ssl:/etc/ssl/site:ro" \
+            -v "$PWD/nginx-test/cloudflare-ips.conf:/etc/nginx/cloudflare-ips.conf:ro" \
+            -v "$PWD/nginx-test/sites:/etc/nginx/conf.d:ro" \
+            nginx:1.26 nginx -t
 
   smoke:
     name: Compose smoke test

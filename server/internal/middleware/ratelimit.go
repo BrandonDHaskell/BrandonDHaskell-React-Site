@@ -113,9 +113,10 @@ func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 }
 
 // extractIP returns the visitor's IP. In production the server listens on
-// localhost and only cloudflared can reach it, so CF-Connecting-IP (set by
-// Cloudflare's edge) is trustworthy. Without the header, as in local
-// development, it falls back to the connection's address.
+// localhost behind nginx, which overwrites CF-Connecting-IP with the address
+// it verified against Cloudflare's ranges, so the header is trustworthy.
+// Without the header, as in local development, it falls back to the
+// connection's address.
 func extractIP(r *http.Request) string {
 	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 		return ip
