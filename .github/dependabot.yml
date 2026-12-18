@@ -10,6 +10,12 @@ updates:
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint 8.x requires typescript <6.1, so a TypeScript major
+      # cannot install. Remove this once typescript-eslint supports TS 7
+      # (check its peerDependencies) and upgrade both together.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: gomod
     directory: /server
