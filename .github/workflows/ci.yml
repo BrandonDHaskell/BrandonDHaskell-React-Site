@@ -60,6 +60,23 @@ jobs:
       - run: GOARCH=amd64 CGO_ENABLED=0 go build ./...
       - run: GOARCH=arm64 CGO_ENABLED=0 go build ./...
 
+  deploy-files:
+    name: Deploy files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build bootstrap script
+        run: make bootstrap
+      # shellcheck ships on GitHub's Ubuntu runners
+      - name: Shellcheck
+        run: shellcheck deploy/site-activate dist/bootstrap.sh scripts/*.sh
+      - name: Verify systemd units
+        # Only the binaries are missing on the runner; any other finding fails
+        run: |
+          out=$(systemd-analyze verify deploy/site.service deploy/cloudflared.service 2>&1 || true)
+          echo "$out"
+          ! echo "$out" | grep -v 'is not executable: No such file or directory' | grep -q .
+
   smoke:
     name: Compose smoke test
     needs: [client, server]
@@ -68,13 +85,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start stack
         run: docker compose up --build --detach --wait
-      - name: Probe through nginx
+      - name: Probe the server
         run: |
           set -euo pipefail
           curl -fsS http://localhost:8080/healthz
           curl -fsS http://localhost:8080/ | grep -q '<div id="root">'
           asset=$(curl -fsS http://localhost:8080/ | grep -oE '/assets/[^"]+\.js' | head -1)
-          curl -fsS -o /dev/null "http://localhost:8080${asset}"
+          # Hashed assets come out of the embedded build with a long cache life
+          headers=$(curl -fsS -D - -o /dev/null "http://localhost:8080${asset}")
+          grep -qi '^cache-control: .*immutable' <<<"$headers"
           # Client-side routes must fall back to index.html
           curl -fsS http://localhost:8080/some/client/route | grep -q '<div id="root">'
       - name: Logs on failure

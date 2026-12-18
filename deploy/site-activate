@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# site-activate: switch the site to a release and roll back if it is unhealthy.
+#
+# Installed by bootstrap.sh to /usr/local/sbin/site-activate. The deploy user
+# may run exactly this command as root (see /etc/sudoers.d/site-deploy), so
+# every argument is validated before use.
+#
+#   site-activate <sha>     Activate a release. Installs it first if the deploy
+#                           workflow uploaded it to /opt/site/incoming/<sha>/;
+#                           otherwise reuses /opt/site/releases/<sha>/.
+#   site-activate --list    Show installed releases, newest first.
+set -euo pipefail
+
+readonly ROOT=/opt/site
+readonly INCOMING="$ROOT/incoming"
+readonly RELEASES="$ROOT/releases"
+readonly CURRENT="$ROOT/current"
+readonly STATE_DIR=/var/lib/site
+readonly BACKUP_DIR=/var/lib/site-backups
+readonly ENV_FILE=/etc/site/site.env
+readonly SERVICE=site
+readonly KEEP=5
+
+log() { printf 'site-activate: %s\n' "$*" >&2; }
+die() {
+	log "error: $*"
+	exit 1
+}
+
+usage() {
+	die "usage: site-activate <commit-sha> | --list"
+}
+
+health_url() {
+	local port
+	port=$(sed -n 's/^PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n 1)
+	printf 'http://127.0.0.1:%s/healthz' "${port:-4000}"
+}
+
+# Point current at a release. rename(2) makes the switch atomic, so a
+# restart never sees a missing or half-written link.
+switch_to() {
+	ln -sfn "releases/$1" "$ROOT/.current.tmp"
+	mv -Tf "$ROOT/.current.tmp" "$CURRENT"
+}
+
+wait_healthy() {
+	local url
+	url=$(health_url)
+	for _ in $(seq 1 15); do
+		if curl -fs --max-time 2 -o /dev/null "$url"; then
+			return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
+# Copy each SQLite database with the online backup API, which is safe while
+# the server is writing. Keeps the newest $KEEP copies per database.
+backup_databases() {
+	local db name stamp
+	shopt -s nullglob
+	local dbs=("$STATE_DIR"/*.db)
+	shopt -u nullglob
+	((${#dbs[@]})) || return 0
+
+	command -v sqlite3 >/dev/null || die "sqlite3 is missing; re-run bootstrap.sh"
+	install -d -m 0700 "$BACKUP_DIR"
+	stamp=$(date -u +%Y%m%dT%H%M%SZ)
+	for db in "${dbs[@]}"; do
+		name=$(basename "$db" .db)
+		sqlite3 "$db" ".backup '$BACKUP_DIR/$name-$stamp.db'"
+		log "backed up $db"
+		find "$BACKUP_DIR" -maxdepth 1 -name "$name-*.db" -printf '%T@ %p\n' |
+			sort -rn | tail -n +$((KEEP + 1)) | cut -d' ' -f2- | xargs -r rm -f --
+	done
+}
+
+install_release() {
+	local sha=$1 src="$INCOMING/$1"
+	[[ -e $src ]] || return 0
+
+	# The deploy user owns incoming/, so refuse symlinks that could point this
+	# root process at files outside it
+	[[ -d $src && ! -L $src && -f $src/server && ! -L $src/server && -f $src/server.sha256 && ! -L $src/server.sha256 ]] ||
+		die "upload for $sha is incomplete or not regular files"
+
+	local expected actual
+	read -r expected _ <"$src/server.sha256"
+	read -r actual _ < <(sha256sum <"$src/server")
+	[[ $expected == "$actual" ]] || die "checksum mismatch for $sha"
+	install -d -m 0755 "$RELEASES/$sha"
+	# Root owns the installed binary, so the deploy user cannot alter it later
+	install -m 0755 -o root -g root "$src/server" "$RELEASES/$sha/server"
+	rm -rf -- "$src"
+	log "installed release $sha"
+}
+
+# Delete the oldest releases beyond $KEEP, never the active one.
+prune_releases() {
+	local active dir
+	active=$(readlink "$CURRENT" || true)
+	find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' |
+		sort -rn | tail -n +$((KEEP + 1)) | cut -d' ' -f2- |
+		while read -r dir; do
+			[[ "releases/$dir" == "$active" ]] && continue
+			rm -rf -- "${RELEASES:?}/$dir"
+			log "pruned release $dir"
+		done
+}
+
+list_releases() {
+	local active dir
+	active=$(readlink "$CURRENT" || true)
+	find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' | sort -rn |
+		while read -r _ dir; do
+			if [[ "releases/$dir" == "$active" ]]; then
+				printf '%s (active)\n' "$dir"
+			else
+				printf '%s\n' "$dir"
+			fi
+		done
+}
+
+main() {
+	[[ $EUID -eq 0 ]] || die "must run as root"
+	(($# == 1)) || usage
+
+	if [[ $1 == --list ]]; then
+		list_releases
+		return
+	fi
+
+	local sha=$1
+	[[ $sha =~ ^[0-9a-f]{7,40}$ ]] || usage
+
+	# One activation at a time, even if two deploys race
+	exec 9>/run/site-activate.lock
+	flock -n 9 || die "another activation is running"
+
+	install_release "$sha"
+	[[ -x $RELEASES/$sha/server ]] || die "release $sha is not installed"
+
+	local previous
+	previous=$(readlink "$CURRENT" || true)
+	previous=${previous#releases/}
+
+	backup_databases
+	# Mark it newest so pruning keeps a release that was re-activated
+	touch "$RELEASES/$sha"
+	switch_to "$sha"
+	systemctl restart "$SERVICE"
+
+	if wait_healthy; then
+		log "release $sha is live"
+		prune_releases
+		return
+	fi
+
+	log "release $sha failed its health check; recent logs:"
+	journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+	if [[ -n $previous && $previous != "$sha" && -x $RELEASES/$previous/server ]]; then
+		switch_to "$previous"
+		systemctl restart "$SERVICE"
+		if wait_healthy; then
+			die "rolled back to $previous"
+		fi
+		die "rolled back to $previous, but it is also unhealthy"
+	fi
+	die "no previous release to roll back to"
+}
+
+main "$@"
